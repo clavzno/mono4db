@@ -48,6 +48,7 @@ The system has three nodes: the central node $C$ and the leaf nodes $A$ and $B$.
 - $q$ is a query and $T(q)$ is the distributed transaction that executes it.
 - $\text{frag}(q) \subseteq \{A, B\}$ is the set of leaves whose fragments contain rows that $q$ reads or writes.
 - $P(q)$ is the **participant set** of a write query $q$: the nodes that must apply $q$.
+- $D \subseteq P(q)$ is the set of participants that are down when $T(q)$ starts, and $P'(q) = P(q) \setminus D$ is the set of **active participants** that take part in 2PC (see [2PC Algorithm](#2pc-algorithm)).
 - $gid$ is the ***g**lobal **id**entifier* of $T(q)$.
 
 ### Horizontal Fragmentation
@@ -58,8 +59,29 @@ $$
 R_A = \sigma_{\texttt{station\_code} < s_0}(R) \qquad R_B = \sigma_{\texttt{station\_code} \geq s_0}(R)
 $$
 
-- The predicate is total: every possible `station_code`, including one not yet in the data, falls in exactly one fragment. This guarantees $R_A \cup R_B = R$ and $R_A \cap R_B = \varnothing$.
-- $C$ chooses $s_0$ during initial fragmentation so that the fragments are roughly balanced (e.g., the median `station_code` by row count). After that, $s_0$ is a fixed configuration value known to every node.
+- Every possible `station_code`, including one not yet in the data, falls in exactly one fragment. This guarantees $R_A \cup R_B = R$ and $R_A \cap R_B = \varnothing$.
+- $C$ computes $s_0$ once, during initial fragmentation, as the **row-weighted median** `station_code`, so each leaf gets as close to half the rows as possible. After that, $s_0$ is a fixed configuration value known to every node.
+- The split cannot always be exactly 50/50: all rows of one station go to the same leaf, so the imbalance is at most the row count of one station. Let $c_1 < \dots < c_k$ be the distinct station codes and $n_i$ the number of rows of $c_i$. $C$ picks the boundary closest to half:
+
+    $$
+    s_0 = c_j \quad\text{where } j \text{ minimizes } \Bigl|\, \textstyle\sum_{i<j} n_i - \tfrac{|R|}{2} \Bigr|
+    $$
+
+    ```sql
+    WITH s AS (
+        SELECT station_code, count(*) AS n
+        FROM fact_stop GROUP BY station_code
+    ), c AS (
+        SELECT station_code,
+               sum(n) OVER (ORDER BY station_code COLLATE "C") - n AS rows_before
+        FROM s
+    )
+    SELECT station_code FROM c
+    ORDER BY abs(rows_before - (SELECT count(*) FROM fact_stop) / 2.0)
+    LIMIT 1;
+    ```
+
+- **Every comparison with $s_0$ uses byte order:** `COLLATE "C"` in SQL, and Go's built-in string `<` in the web app, which is also byte order. PostgreSQL's default collation in our image (`en_US.utf8`) orders some strings differently from Go, which would route a row to one leaf and store it on the other.
 - The owning leaf of a row is $\text{leaf}(r) = A$ if $r.\texttt{station\_code} < s_0$, else $B$.
 - An `UPDATE` that changes `station_code` across $s_0$ **moves** the row: it is deleted from the old leaf and inserted into the new one, in the same transaction.
 
@@ -82,8 +104,6 @@ $$
 
 If $N^*$ holds all the needed rows itself, it answers locally.
 
-**Writes** go through 2PC over $P(q)$ (see [Two-phase Commit](#two-phase-commit-2pc)).
-
 ### Node Communication
 
 Nodes communicate over HTTP with JSON bodies. Each web app connects only to its **own** database; it reaches other nodes' data only through the other nodes' web apps. Every request's HTTP response is its acknowledgement, so no separate acknowledgement request is ever sent.
@@ -92,9 +112,9 @@ The cases where nodes communicate:
 
 **Case 1: two-phase commit (2PC).**
 
-1. `PREPARE`: $N^*$ asks every $n \in P(q)$ to prepare $T(q)$. Each $n$ votes `YES` or `NO` in its response.
-2. `COMMIT`: if every vote is `YES`, $N^*$ tells every $n \in P(q)$ to commit $T(q)$.
-3. `ABORT`: if at least one vote is `NO`, $N^*$ tells every $n \in P(q)$ to roll back $T(q)$.
+1. `PREPARE`: $N^*$ asks every $n \in P'(q)$ to prepare $T(q)$. Each $n$ votes `YES` or `NO` in its response.
+2. `COMMIT`: if every vote is `YES`, $N^*$ tells every $n \in P'(q)$ to commit $T(q)$.
+3. `ABORT`: if at least one vote is `NO`, $N^*$ tells every $n \in P'(q)$ to roll back $T(q)$.
 
 **Case 2: faults and recovery.**
 
@@ -159,7 +179,7 @@ $$
 
 | State     | Meaning                                                                    |
 | --------- | -------------------------------------------------------------------------- |
-| `started` | $T(q)$ exists with participants $P(q)$, and no decision has been made yet. |
+| `started` | $T(q)$ exists with participants $P'(q)$, and no decision has been made yet. |
 | `commit`  | The decision is to commit. This is the point of no return.                 |
 | `abort`   | The decision is to abort.                                                  |
 | `done`    | Every participant has acknowledged the decision.                           |
@@ -171,31 +191,35 @@ Logging is bookkeeping only: writing to the coordinator log does **not** apply $
 For a write query $q$ submitted at $N^*$:
 
 1. $N^*$ computes $P(q)$ and generates $gid$.
-2. $N^*$ logs $(gid, P(q))$ as `started`.
-3. **Phase 1 (prepare).** In parallel, for each $n \in P(q)$:
-    1. $N^*$ sends `PREPARE(gid, q)` to $n$.
+2. **Health check.** $N^*$ calls `GET /internal/health` on each $n \in P(q)$ other than itself.
+    1. Let $D \subseteq P(q)$ be the nodes that fail the check, and let $P'(q) = P(q) \setminus D$ be the **active participants**. If $D = \varnothing$, this is plain 2PC with $P'(q) = P(q)$.
+    2. If some row affected by $q$ has no copy in $P'(q)$ (its owning leaf and $C$ are both down), $N^*$ reports failure to the user and **terminates**. Nothing has been logged, so no recovery is needed.
+    3. Otherwise the nodes in $D$ receive $q$ later through [Catch-up Replication](#catch-up-replication).
+3. $N^*$ logs $(gid, P'(q))$ as `started`. From here on, $N^*$ sends messages only to $P'(q)$, and recovery uses this logged set, never $P(q)$.
+4. **Phase 1 (prepare).** One at a time, in the fixed order $C, A, B$ (see [Locks Across Nodes](#locks-across-nodes)), for each $n \in P'(q)$. As soon as one $n$ votes `NO`, $N^*$ skips the remaining participants and takes the abort path.
+    1. $N^*$ sends `PREPARE(gid, q, D)` to $n$.
     2. $n$ begins a local transaction and applies $q$ to its own data.
     3. $n$ runs `PREPARE TRANSACTION 'gid'`. This makes the change durable while keeping its row locks, without committing.
     4. If steps 2–3 succeed, $n$ responds `YES`.
-    5. If any step fails (lock timeout, serialization failure, constraint violation, missing row), $n$ rolls back locally and responds `NO`.
+    5. If any step fails (lock timeout, deadlock, constraint violation, missing row, `PREPARE TRANSACTION` failure), or $n$ is still catching up, $n$ rolls back locally and responds `NO`.
     6. If $n$ does not respond within the timeout, $N^*$ treats its vote as `NO`.
-4. **Abort path.** If any $n \in P(q)$ voted `NO`:
+5. **Abort path.** If any $n \in P'(q)$ voted `NO`:
     1. $N^*$ logs $gid$ as `abort`.
-    2. $N^*$ sends `ABORT(gid)` to every $n \in P(q)$.
+    2. $N^*$ sends `ABORT(gid)` to every $n \in P'(q)$.
     3. Each $n$ runs `ROLLBACK PREPARED 'gid'` if it had prepared, then responds `ACK`.
     4. $N^*$ retries `ABORT(gid)` to any $n$ that does not respond with `ACK`.
     5. $N^*$ logs $gid$ as `done`.
     6. $N^*$ reports failure to the user.
     7. **Terminate.**
-5. **Decision.** Otherwise every $n \in P(q)$ voted `YES`, and $N^*$ logs $gid$ as `commit`. The outcome of $T(q)$ is now fixed, and $N^*$ may report success to the user.
-6. **Phase 2 (commit).** In parallel, for each $n \in P(q)$:
+6. **Decision.** Otherwise every $n \in P'(q)$ voted `YES`, and $N^*$ logs $gid$ as `commit`. The outcome of $T(q)$ is now fixed, and $N^*$ may report success to the user.
+7. **Phase 2 (commit).** In parallel, for each $n \in P'(q)$:
     1. $N^*$ sends `COMMIT(gid)` to $n$.
     2. $n$ runs `COMMIT PREPARED 'gid'`, which releases its locks and makes the change visible.
     3. $n$ responds `ACK`.
     4. If no `ACK` arrives, $N^*$ retries `COMMIT(gid)` until one does.
-7. Once every $n \in P(q)$ has responded with `ACK`, $N^*$ logs $gid$ as `done`.
+8. Once every $n \in P'(q)$ has responded with `ACK`, $N^*$ logs $gid$ as `done`.
 
-> If $N^* \in P(q)$, it performs its own prepare, commit or rollback directly on its local database instead of sending itself HTTP requests.
+> If $N^* \in P(q)$, it is always in $P'(q)$ and performs its own prepare, commit or rollback directly on its local database instead of sending itself HTTP requests.
 
 **Ordering invariants.**
 
@@ -205,13 +229,13 @@ For a write query $q$ submitted at $N^*$:
 
 #### 2PC Recovery
 
-**The coordinator $N^*$ restarts.** For every $gid$ in its log that is not `done`:
+**The coordinator $N^*$ restarts.** For every $gid$ in its log that is not `done`, $N^*$ acts on the **logged** participant set $P'(q)$. Nodes that were in $D$ never prepared $T(q)$, so they are never contacted:
 
-| Logged state | Action                                                                                     |
-| ------------ | ------------------------------------------------------------------------------------------ |
-| `started`    | No decision was made, so abort: log `abort`, then send `ABORT(gid)` to every $n \in P(q)$. |
-| `abort`      | Re-send `ABORT(gid)` to every $n \in P(q)$ until each responds with `ACK`.                 |
-| `commit`     | Re-send `COMMIT(gid)` to every $n \in P(q)$ until each responds with `ACK`.                |
+| Logged state | Action                                                                                      |
+| ------------ | ------------------------------------------------------------------------------------------- |
+| `started`    | No decision was made, so abort: log `abort`, then send `ABORT(gid)` to every $n \in P'(q)$. |
+| `abort`      | Re-send `ABORT(gid)` to every $n \in P'(q)$ until each responds with `ACK`.                 |
+| `commit`     | Re-send `COMMIT(gid)` to every $n \in P'(q)$ until each responds with `ACK`.                |
 
 When all acknowledgements are in, $N^*$ logs $gid$ as `done`.
 
@@ -237,8 +261,8 @@ This is **log shipping**, the idea behind PostgreSQL streaming replication and r
 
 #### Writing While a Node Is Down
 
-1. Before Phase 1, $N^*$ checks each $n \in P(q)$ with `GET /internal/health`. Let $D \subset P(q)$ be the nodes that are down.
-2. If every row affected by $q$ still has at least one copy among the reachable participants, $N^*$ runs 2PC over $P(q) \setminus D$ and includes $D$ in every `PREPARE`. Otherwise it aborts.
+1. $N^*$ finds the down nodes $D$ in the health check (step 2 of the [2PC Algorithm](#2pc-algorithm)), runs 2PC over $P'(q) = P(q) \setminus D$ only, and includes $D$ in every `PREPARE`.
+2. A node that passes the health check but fails before voting counts as a `NO` vote, so $T(q)$ aborts and nothing is logged for it. $N^*$ may retry $q$ once with a new $gid$. The retry's health check puts the failed node in $D$, so the retry commits and logs $q$ for that node.
 3. For each $d \in D$, the reachable participants that hold copies of $d$'s rows log the changes $d$ needs:
 
     | Down node $d$ | Who logs for $d$                                       |
@@ -285,12 +309,61 @@ To resync from $s$:
 
 A resync replaces only $d$'s copy of the rows that $s$ holds. $s_0$ does not change and no other node is touched. There is no refragmentation.
 
+### Concurrency Control
+
+This section covers specification Step 3: concurrent transactions on two or more nodes that read or write the same data item.
+
+#### Isolation Level
+
+Every local transaction on every node runs at **`READ COMMITTED`**, PostgreSQL's default.
+
+- **No dirty reads.** A row changed by a prepared but uncommitted $T(q)$ is invisible to other transactions until `COMMIT PREPARED`. PostgreSQL has no real `READ UNCOMMITTED` (asking for it gives `READ COMMITTED`), so this is the lowest level available.
+- **Readers neither block nor wait.** Under MVCC, a plain `SELECT` takes no row locks. A read of a row locked by a prepared transaction returns the last committed version immediately instead of waiting. This gives reads the most concurrency possible.
+- **Fewer aborts.** Under `REPEATABLE READ` or `SERIALIZABLE`, PostgreSQL resolves a write-write conflict by raising a serialization failure, which a participant must answer with `NO`. Under `READ COMMITTED`, the second writer waits for the row lock, then re-reads the latest committed row and continues. Concurrent writes to the same item therefore commit one after the other instead of aborting.
+- **What we give up:** protection against non-repeatable reads and phantoms *within* one transaction. Each read request is a single statement and each write locks the rows it changes, so no transaction reads the same item twice and nothing depends on that protection.
+
+#### Locks Across Nodes
+
+A write takes row locks on each participant in Phase 1 and holds them through `PREPARE TRANSACTION` until `COMMIT PREPARED` or `ROLLBACK PREPARED`.
+
+Each node's PostgreSQL detects deadlocks only among its own transactions. If two global transactions locked the same rows on two nodes in opposite orders, each would wait for the other forever, and no node would notice. Two rules prevent this **distributed deadlock**:
+
+1. **Ordered prepare.** Phase 1 prepares the participants one at a time in the fixed order $C, A, B$. A transaction therefore only ever waits at a node that comes after every node where it already holds locks, so waits can never form a cycle across nodes. In practice, two writes to the same row meet at $C$ first, and the second simply waits there.
+2. **Lock timeout.** Each participant sets `lock_timeout` (5 s) on its Phase 1 transaction. If a lock cannot be acquired in time, for example because its holder is in doubt after its coordinator crashed, the participant votes `NO` instead of waiting indefinitely. The coordinator's `PREPARE` request timeout must be longer than `lock_timeout`.
+
+The cost of ordering is latency: Phase 1 takes up to three round trips in sequence instead of one in parallel. With three nodes this is acceptable.
+
+#### Behavior in the Step 3 Cases
+
+| Case | What happens | Final state |
+| ---- | ------------ | ----------- |
+| #1: reads on two or more nodes | Each read is routed by [Replication and Availability](#replication-and-availability). Reads take no locks, so all of them return the same committed value immediately. | Unchanged. |
+| #2: one write and concurrent reads | The writer holds the row lock on each participant from Phase 1 until its `COMMIT PREPARED`. Readers on every node are not blocked: they see the old value until the commit reaches the node they read from, and the new value after. | Every copy holds the new value. |
+| #3: writes on two or more nodes | Both coordinators prepare at $C$ first. The second waits for $C$'s row lock until the first commits, then re-reads the row and applies its change on top. If `lock_timeout` expires first, it votes `NO` and the user sees an abort. | Every copy holds the result of the committed writes, applied in commit order. |
+
+### New Primary Keys
+
+The coordinator generates the `stop_id` of a new row from a sequence that only its own node uses. No two nodes can produce the same value, so no coordination is needed:
+
+```sql
+-- on site k (k = 1, 2, 3); base is a multiple of 3 above max(stop_id) after initial fragmentation
+CREATE SEQUENCE stop_id_seq START WITH <base + k> INCREMENT BY 3;
+```
+
+- Site $k$ only ever produces values $\equiv k \pmod 3$, all above every existing `stop_id`.
+- $N^*$ calls `nextval('stop_id_seq')` once, before Phase 1, and sends the value inside $q$, so every participant inserts the same key.
+- A sequence is not transactional, so an aborted insert leaves a gap. Gaps are harmless.
+- Users cannot supply `stop_id` on insert.
+- After a [Full Resync](#full-resync), the node sets its sequence past the largest `stop_id` with its own residue, in case its sequence was lost with its data.
+
 ### Properties and Limitations
 
-- **Atomicity:** either every reachable $n \in P(q)$ commits $T(q)$, or none of them does. Unreachable participants receive the write later through catch-up replication.
+- **Atomicity:** either every active participant $n \in P'(q)$ commits $T(q)$, or none of them does. Unreachable participants receive the write later through catch-up replication.
 - **Consistency of fragmentation:** because $C \in P(q)$ for every write, $C$ and the owning leaf always end up applying the same set of writes.
 - **Blocking:** a participant that voted `YES` holds its row locks until it learns the decision. If $N^*$ fails after Phase 1, those rows stay locked until $N^*$ recovers. This is the main limitation of 2PC.
 - **Availability:** with catch-up replication, a write succeeds as long as each affected row has one reachable copy. A node that fails *during* a 2PC (after `PREPARE` is sent) still causes that transaction to abort. While $C$ is down, updates that move a row across $s_0$ are rejected.
+- **No global read snapshot:** Phase 2 commits on each participant at a slightly different moment, so for a short time a read at one node can return the new value while a read at another returns the old one. Each node's reads are still `READ COMMITTED`.
+- **Partitions:** "down" means "failed the coordinator's health check". If two nodes can still serve clients but cannot reach each other, each may commit conflicting writes to the same row and log them for the other, and the copies diverge after catch-up. This is the known weakness of *write-all-available* replication (Silberschatz, 7th ed., §23.4). All web apps share the `internode` network on one host in our deployment, so a real partition is unlikely, and we accept it.
 - **Degraded throughput:** while any node is down, appends to the replication log are serialized, so writes on the logging node run one at a time.
 - **Late log entries:** a coordinator can check $d$'s health just before $d$ reports healthy, then log an entry for $d$ after $d$'s last pull. If $d$ then receives a newer 2PC write to the same row, the periodic pull later applies the older row image over it. The window is small, and closing it fully would need per-row version numbers, which we do not implement.
 
@@ -303,11 +376,114 @@ Each node runs two Docker containers: a PostgreSQL database and a web app. Execu
 - Three PostgreSQL containers
 - Three web app containers
 
+Each node is isolated on its own Docker network, which plays the role of a separate computer:
+
+| Network     | Members                                   | Purpose |
+| ----------- | ----------------------------------------- | ------- |
+| `site1_net` | `db-central-node`, `web-central`          | $C$'s web app reaches its own database. |
+| `site2_net` | `db-child-1`, `web-child1`                | $A$'s web app reaches its own database. |
+| `site3_net` | `db-child-2`, `web-child2`                | $B$'s web app reaches its own database. |
+| `internode` | `web-central`, `web-child1`, `web-child2` | Web apps talk to each other over HTTP. |
+
+No database is on `internode`, so a web app cannot reach another node's database even by mistake. This enforces the rule in [Node Communication](#node-communication) at the network level. The databases' published host ports (`5441`–`5443`) are for inspection from the host only.
+
 We then perform health checks and connectivity checks for each node.
+
+### User API
+
+Every web app serves the same user-facing API and UI, so a user can work from any node. Writes address a single row by `stop_id`.
+
+| Request                              | Operation                                                |
+| ------------------------------------ | -------------------------------------------------------- |
+| `GET /api/stops/:stop_id`            | Read one row.                                            |
+| `GET /api/stops?station_code=:code`  | Read the rows of one station.                            |
+| `POST /api/stops`                    | Insert a row. The body has every column except `stop_id` (see [New Primary Keys](#new-primary-keys)). |
+| `PUT /api/stops/:stop_id`            | Update a row.                                            |
+| `DELETE /api/stops/:stop_id`         | Delete a row.                                            |
+
+- **`hold_ms`** (optional, writes only): after Phase 1, the coordinator waits this long before deciding, while every participant holds its row locks. It exists only so that demos and tests can make transactions overlap on purpose.
+- **Trace:** every response includes a `trace` object:
+  - for writes: the $gid$, $P(q)$, $D$, $P'(q)$, each vote, and the decision;
+  - for reads: which node served the read;
+  - timestamps for every step.
+
+    The UI displays the trace, so the demo can show what each node did.
+
+### Failure Simulation
+
+Specification Step 4 asks us to simulate crashes while transactions are running. We support two kinds of failure: a crash of a whole node, and a fault injected at a specific point of 2PC. Admin endpoints keep working while a node is down, so the test script can always bring it back.
+
+#### Node Crash
+
+| Request               | Effect |
+| --------------------- | ------ |
+| `POST /admin/crash`   | The node enters **down mode**. `GET /internal/health` returns `503`, every `/api/*` and `/internal/*` request returns `503`, and background workers (log pulling, coordinator retries) stop. Open local transactions that are not yet prepared are rolled back. Prepared transactions, `twopc_log` and `replication_log` stay in the database, as they would after a real crash. |
+| `POST /admin/recover` | The node runs its restart procedure (below) and leaves down mode once it reports healthy. |
+
+**Restart procedure.** This runs after `POST /admin/recover` and every time the web app process starts:
+
+1. **Coordinator recovery:** finish every $gid$ in `twopc_log` that is not `done` (see [2PC Recovery](#2pc-recovery)).
+2. **In-doubt resolution:** ask the coordinator about every transaction in `pg_prepared_xacts` (see [2PC Recovery](#2pc-recovery)). This step does not wait for coordinators that cannot be reached; those transactions are retried in the background.
+3. **Catch-up:** pull from every source until its log is empty (see [Catching Up](#catching-up)). Health stays `503` until this step finishes.
+4. Report healthy and start the background workers.
+
+Because the same procedure runs on process start, a real crash also works: `docker stop` or `docker kill` a web app or database container, then start it again. If only the database container is stopped, the web app's health check fails its database ping and returns `503`. The demo should show at least one real crash so the recovery is not only a flag.
+
+#### Injected Faults
+
+`POST /admin/fault` with body `{"fault": "<name>", "count": 1}` arms a fault for the next `count` matching requests. `DELETE /admin/fault` clears all armed faults.
+
+| Fault                  | Effect on this node                                                                    | Demonstrates |
+| ---------------------- | -------------------------------------------------------------------------------------- | ------------ |
+| `vote_no`              | The next `PREPARE` votes `NO` without applying $q$.                                    | A write to this node fails, and the whole transaction aborts (Step 4 Cases #1 and #3). |
+| `crash_after_prepare`  | The next `PREPARE` prepares and votes `YES`, then the node enters down mode before `COMMIT` arrives. | Participant in-doubt recovery. |
+| `crash_after_decision` | As coordinator, the node logs `commit`, then enters down mode before sending any `COMMIT`. | Coordinator recovery, and participants blocking while they hold locks. |
+
+#### Inspection
+
+The test script and the UI use these endpoints to check the state of each node:
+
+| Request                     | Response |
+| --------------------------- | -------- |
+| `GET /admin/rows/:stop_id`  | This node's own copy of the row, with no routing. `404` if the node does not hold it. |
+| `GET /admin/digest`         | Row count and hash (`md5` of the rows ordered by `stop_id`) of this node's `fact_stop`, computed separately for each fragment. On $C$ there is one digest for $R_A$'s rows and one for $R_B$'s. |
+| `GET /admin/state`          | Down mode, armed faults, prepared transactions, `twopc_log` entries that are not `done`, `replication_log` size per destination, and `replication_position`. |
+
+The system is **consistent** when $C$'s digest for $R_A$'s rows equals $A$'s digest and $C$'s digest for $R_B$'s rows equals $B$'s digest, with no prepared transactions left and empty replication logs.
+
+### Test Script
+
+The specification requires a test script that runs every case below against the deployed system. It is a Go program in `cmd/e2e/`, run as:
+
+```bash
+go run ./cmd/e2e --nodes http://<site1>,http://<site2>,http://<site3>
+```
+
+- It prints `PASS` or `FAIL` for each case, and writes every case's traces and timings to a Markdown file for the technical report.
+- Each case inserts its own rows during setup, so cases do not interfere.
+- Each case ends by recovering every node, clearing every fault, and running the consistency check from [Inspection](#inspection). A case passes only if that check passes.
+- During the Step 4 cases, a background client keeps writing to other rows on every node that is up. This satisfies the requirement that failures happen "when concurrent transactions are executing".
+
+In the table, $r_A$ is a row in $A$'s fragment and $r_B$ is a row in $B$'s fragment.
+
+| ID  | Spec case     | Steps | Expected result |
+| --- | ------------- | ----- | --------------- |
+| R1  | Step 3, #1    | Read $r_A$ at $A$, $B$ and $C$ at the same time. | All three return the same value, and none waits. |
+| R2  | Step 3, #2    | Update $r_A$ at $A$ with `hold_ms=3000`. During the hold, read $r_A$ at $B$ and $C$. Read it again after the write returns. | Reads during the hold return the old value without waiting. Reads after it return the new value. |
+| R3  | Step 3, #3    | Update $r_A$ at $A$ and at $B$ at the same time, each with `hold_ms=3000`. | The second write waits for the first and then commits, about 3 s later, or it reports an abort from the lock timeout. $C$ and $A$ both hold the value of the last write that committed. |
+| F1a | Step 4, #1    | Crash $C$. Insert a row and update $r_A$ at $A$. | Both writes commit with $D = \{C\}$. $A$'s `replication_log` holds entries for $C$. |
+| F1b | Step 4, #1    | Arm `vote_no` on $C$. Update $r_A$ at $A$. | The write aborts. $r_A$ is unchanged on $A$ and $C$. |
+| F2  | Step 4, #2    | After F1a, recover $C$. | $C$ returns `503` until it has caught up, then `200`. $C$ holds F1a's writes, and $A$'s entries for $C$ are deleted. |
+| F3a | Step 4, #3    | Crash $B$. Insert a row and update $r_B$ at $C$. | Both writes commit with $D = \{B\}$. $C$'s `replication_log` holds entries for $B$. |
+| F3b | Step 4, #3    | Arm `vote_no` on $B$. Update $r_B$ at $C$. | The write aborts. $r_B$ is unchanged on $B$ and $C$. |
+| F4  | Step 4, #4    | After F3a, recover $B$. | $B$ catches up from $C$, then reports healthy. $B$ holds F3a's writes. |
+| X1  | Step 4        | Arm `crash_after_prepare` on $A$. Update $r_A$ at $B$. Recover $A$. | The write is reported as committed. On recovery, $A$ asks $B$ for the decision and commits. |
+| X2  | Step 4        | Arm `crash_after_decision` on $B$. Update $r_A$ at $B$. While $B$ is down, update $r_A$ at $C$. Recover $B$. | The second update aborts on lock timeout, because $r_A$ is locked by a prepared transaction. After $B$ recovers, it resends `COMMIT`, and all copies hold the first update's value. |
 
 ### Configuration
 
 - **PostgreSQL** must be started with `max_prepared_transactions > 0`; the default of `0` disables `PREPARE TRANSACTION`. For example: `command: postgres -c max_prepared_transactions=100`.
+- **Local transactions** run at `READ COMMITTED` with `lock_timeout = '5s'` (see [Concurrency Control](#concurrency-control)). The web app's `PREPARE` request timeout is longer than that, e.g. 10 s.
 - **Each web app** receives:
   - `SITE_ID`: its own node (`site1` = $C$, `site2` = $A$, `site3` = $B$).
   - `DB_HOST`: its **own** database only. Web apps never connect to another node's database.
@@ -320,19 +496,27 @@ Every node's database has the same tables:
 | Table                  | Purpose                                                                                       |
 | ---------------------- | --------------------------------------------------------------------------------------------- |
 | `fact_stop`            | The data: all rows on $C$, one fragment on $A$ or $B$.                                        |
-| `twopc_log`            | Coordinator log: $(gid, P(q), \text{state})$.                                                 |
+| `twopc_log`            | Coordinator log: $(gid, P'(q), \text{state})$, where $P'(q)$ is the set that was sent `PREPARE`. |
 | `replication_log`      | Row images of writes a down node missed: $(seq, gid, dest, op, stop\_id, payload)$. Entries are deleted once $dest$ acknowledges them. |
 | `replication_position` | $(source, last\_seq)$: the last log entry this node applied from each source.                  |
 
 ## Questions and Resolutions
 
 1. **What will be our fragmentation condition/predicate?**
-   **Resolution**: we fragment horizontally on `station_code` with a split value $s_0$: rows with `station_code` $< s_0$ go to $A$ and the rest to $B$ (see [Horizontal Fragmentation](#horizontal-fragmentation)). Since `station_code` is `TEXT`, the comparison is lexicographic.
+   **Resolution**: we fragment horizontally on `station_code` with a split value $s_0$: rows with `station_code` $< s_0$ go to $A$ and the rest to $B$ (see [Horizontal Fragmentation](#horizontal-fragmentation)). Since `station_code` is `TEXT`, the comparison is lexicographic in byte order (`COLLATE "C"`).
 2. **How will the nodes communicate with one another?**
    **Resolution**: over HTTP with JSON bodies. Writes use two-phase commit (2PC), coordinated by the node that received the query.
 3. **How do we prevent PK collisions on `INSERT`?**
-   **Resolution**: *open.* Options include giving each coordinator a disjoint `stop_id` range, or encoding the coordinator's site in the ID.
+   **Resolution**: each node generates `stop_id`s from its own sequence with step 3 and a different offset, so the nodes' values never overlap (see [New Primary Keys](#new-primary-keys)).
 4. **Which isolation level do we use for local transactions?**
-   **Resolution**: *open.* It must be justified using the results from Hands-on Activity 3 (`isolation_levels/`).
-5. **What is the concrete value of $s_0$?**
-   **Resolution**: *open.* It will be computed by $C$ during initial fragmentation.
+   **Resolution**: `READ COMMITTED`, justified in [Isolation Level](#isolation-level). The technical report must back this with the Hands-on Activity 3 measurements (`isolation_levels/`) and note that those ran on MySQL, not PostgreSQL.
+5. **How is $s_0$ chosen?**
+   **Resolution**: $C$ computes it during initial fragmentation as the row-weighted median `station_code`, which splits the rows between the leaves as close to 50/50 as whole stations allow (see [Horizontal Fragmentation](#horizontal-fragmentation)). The concrete value is recorded in the technical report once the data is loaded.
+6. **How is data transparency supported?** (specification Step 3)
+   **Resolution**: users send every query to any node through the same API and never name a fragment or replica. The receiving node routes reads and computes $P(q)$ for writes. This gives fragmentation, replication and location transparency.
+7. **How are users shielded from node failure?** (specification Step 4)
+   **Resolution**: any node accepts any query. Reads go to an available copy, and writes continue through [Catch-up Replication](#catch-up-replication). If the node the user is connected to is itself down, the user must switch to another node's URL; the UI lists all three.
+8. **How do we simulate crashes, and how is the system tested?**
+   **Resolution**: with admin endpoints for crashes and injected faults, plus real container stops (see [Failure Simulation](#failure-simulation)), and a test script that runs every specification case (see [Test Script](#test-script)).
+9. **Where is the system deployed for the demo?**
+   **Resolution**: the three nodes run as containers on one server (CCS Cloud or a third-party host), which is acceptable as long as each node is on its own network. Each node's database and web app share a private network, and only the web apps share the `internode` network (see [Initialization](#initialization)).
