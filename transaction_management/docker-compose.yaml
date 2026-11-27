@@ -8,8 +8,6 @@ x-postgres-common:
     POSTGRES_PASSWORD: ${DB_PASSWORD:-app_password}
   volumes:
     - ./db:/docker-entrypoint-initdb.d:ro
-  networks:
-    - dbnet
   healthcheck:
     test: ["CMD-SHELL", "pg_isready -h localhost -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
     interval: 5s
@@ -34,8 +32,6 @@ x-webapp-common:
     LEAF1_SITE_URL: http://web-child1:8000
     LEAF2_SITE_URL: http://web-child2:8000
     # each web app sets DB_HOST to its own database only
-  networks:
-    - dbnet
 
 services:
   node1:
@@ -47,6 +43,8 @@ services:
     volumes:
       - node1_data:/var/lib/postgresql/data
       - ./db:/docker-entrypoint-initdb.d:ro
+    networks:
+      - site1_net
 
   node2:
     <<: *postgres-common
@@ -57,6 +55,8 @@ services:
     volumes:
       - node2_data:/var/lib/postgresql/data
       - ./db:/docker-entrypoint-initdb.d:ro
+    networks:
+      - site2_net
     depends_on:
       node1:
         condition: service_healthy
@@ -70,6 +70,8 @@ services:
     volumes:
       - node3_data:/var/lib/postgresql/data
       - ./db:/docker-entrypoint-initdb.d:ro
+    networks:
+      - site3_net
     depends_on:
       node1:
         condition: service_healthy
@@ -82,6 +84,9 @@ services:
       <<: *webapp-common-env
       SITE_ID: site1
       DB_HOST: db-central-node
+    networks:
+      - site1_net
+      - internode
     ports:
       - "8081:8000"
     depends_on:
@@ -96,6 +101,9 @@ services:
       <<: *webapp-common-env
       SITE_ID: site2
       DB_HOST: db-child-1
+    networks:
+      - site2_net
+      - internode
     ports:
       - "8082:8000"
     depends_on:
@@ -110,6 +118,9 @@ services:
       <<: *webapp-common-env
       SITE_ID: site3
       DB_HOST: db-child-2
+    networks:
+      - site3_net
+      - internode
     ports:
       - "8083:8000"
     depends_on:
@@ -117,7 +128,10 @@ services:
         condition: service_healthy
 
 networks:
-  dbnet:
+  site1_net:
+  site2_net:
+  site3_net:
+  internode:
 
 volumes:
   node1_data:
