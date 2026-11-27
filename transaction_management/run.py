@@ -1,0 +1,233 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = []
+# ///
+"""Runner script.
+
+Usage:
+
+    uv run run.py
+
+Builds and starts the 6 containers, waits until every node is healthy, checks
+the network isolation, then shows the web app logs. Press Ctrl+C to shut
+everything down. 
+
+The database volumes are kept between runs.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+
+PROJECT_DIR = Path(__file__).resolve().parent
+SCHEMA = PROJECT_DIR / "db" / "schema.sql"
+HEALTH_TIMEOUT_IN_S = 120
+
+
+"""
+A Node is a dataclass that stores the metadata of a single node. A
+Node is not a single Docker container or a Virtual Machine --- as you
+may notice Node has web and db, which respectively refer to the web
+app container and the database (PostgreSQL) container.
+
+More specific details of the Node dataclass: including but not limited
+to behavior, algorithms, implementation are in ../docs/ddbms.md.
+
+Fields:
+    - name: str     :: name of the Node, refer to the docs
+    - site: str     :: the SITE_ID of this Node
+    - web: str      :: a pointer to the web app container.
+    - db: str       :: a pointer to the db container.
+    - web_port: int :: the port of the web app.
+    - db_port: int  :: the port of the db.
+"""
+@dataclass(frozen=True)
+class Node:
+    name: str
+    site: str
+    web: str 
+    db: str  
+    web_port: int
+    db_port: int
+
+"""
+The NODES const stores all Node objects used in the script. The
+parameters used in the constructor for each Node object must be the
+same as what's in the docker-compose.yaml file.
+
+If it fits, perhaps we add a node_config.yaml to avoid having to
+change the docker-compose.yaml file and the NODES const every time
+something changes.
+"""
+NODES = [
+    Node("C (central)", "site1", "web-central", "db-central-node", 8081, 5441),
+    Node("A (leaf)", "site2", "web-child1", "db-child-1", 8082, 5442),
+    Node("B (leaf)", "site3", "web-child2", "db-child-2", 8083, 5443),
+]
+
+
+def info(msg: str) -> None:
+    print(f"==> {msg}", flush=True)
+
+
+def fail(msg: str) -> None:
+    print(f"error: {msg}", file=sys.stderr, flush=True)
+    sys.exit(1)
+
+
+def compose(*args: str, check: bool = True) -> None:
+    cmd = ["docker", "compose", *args]
+    print("    $ " + " ".join(cmd), flush=True)
+    if subprocess.run(cmd, cwd=PROJECT_DIR).returncode != 0 and check:
+        fail(f"`{' '.join(cmd)}` failed; see the output above")
+
+
+def check_tools() -> None:
+    if shutil.which("docker") is None:
+        fail("docker is not installed or not on PATH")
+    if subprocess.run(["docker", "info"], capture_output=True).returncode != 0:
+        fail("cannot talk to the Docker daemon; is Docker running?")
+    if subprocess.run(["docker", "compose", "version"], capture_output=True).returncode != 0:
+        fail("Docker Compose v2 (`docker compose`) is not available")
+
+
+def start() -> None:
+    info("Building and starting the containers")
+    compose("up", "--detach", "--wait", "--build")
+
+
+def apply_schema() -> None:
+    info("Applying db/schema.sql to every database")
+    sql = SCHEMA.read_text()
+    for n in NODES:
+        out = subprocess.run(
+            ["docker", "exec", "-i", n.db, "sh", "-c",
+             'psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'],
+            input=sql, capture_output=True, text=True,
+        )
+        if out.returncode != 0:
+            fail(f"applying the schema to {n.db} failed:\n{out.stderr}")
+        print(f"    {n.db:<16} up to date", flush=True)
+
+
+def health(node: Node) -> int | None:
+    url = f"http://localhost:{node.web_port}/internal/health"
+    try:
+        with urllib.request.urlopen(url, timeout=3) as resp:
+            json.loads(resp.read() or b"{}")
+            return resp.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except (urllib.error.URLError, ConnectionError, TimeoutError, json.JSONDecodeError):
+        return None
+
+
+def wait_healthy() -> None:
+    info("Waiting for every node to report healthy")
+    deadline = time.monotonic() + HEALTH_TIMEOUT_IN_S
+    pending = list(NODES)
+    while pending and time.monotonic() < deadline:
+        for n in [n for n in pending if health(n) == 200]:
+            print(f"    {n.name:<12} healthy", flush=True)
+            pending.remove(n)
+        if pending:
+            time.sleep(2)
+    if pending:
+        for n in pending:
+            print(f"    {n.name:<12} NOT healthy (status={health(n)})")
+        fail(f"some nodes were not healthy after {HEALTH_TIMEOUT_IN_S}s")
+
+
+def can_reach(container: str, host: str, port: int) -> bool:
+    cmd = ["docker", "run", "--rm", "--network", f"container:{container}",
+           "busybox", "nc", "-z", "-w", "2", host, str(port)]
+    return subprocess.run(cmd, capture_output=True).returncode == 0
+
+
+def check_network() -> None:
+    info("Checking network isolation")
+    subprocess.run(["docker", "pull", "-q", "busybox"], capture_output=True)
+    problems = []
+    for node in NODES:
+        for other in NODES:
+            own = other is node
+            if can_reach(node.web, other.db, 5432) != own:
+                problems.append(f"{node.web} -> {other.db} should be {'reachable' if own else 'blocked'}")
+            if not own and not can_reach(node.web, other.web, 8000):
+                problems.append(f"{node.web} -> {other.web} should be reachable")
+    if problems:
+        print("\n".join(f"    {p}" for p in problems))
+        fail("the network layout does not match docs/ddbms.md (Initialization)")
+    print("    each web app reaches only its own database, and all web apps reach each other")
+
+
+def summary() -> None:
+    info("The DDBMS is up")
+    print(f"    {'Node':<12} {'Site':<6} {'Web app':<24} Database")
+    for n in NODES:
+        print(f"    {n.name:<12} {n.site:<6} {f'http://localhost:{n.web_port}':<24} {n.db} (localhost:{n.db_port})")
+    print("\n    Showing web app logs. Press Ctrl+C to shut everything down.\n", flush=True)
+
+
+def follow_logs_until_interrupted() -> None:
+    logs = subprocess.Popen(
+        ["docker", "compose", "logs", "--follow", "--tail", "20", "webapp-1", "webapp-2", "webapp-3"],
+        cwd=PROJECT_DIR,
+    )
+    try:
+        logs.wait()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        logs.terminate()
+
+
+def shutdown() -> None:
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, signal.SIG_IGN)
+    print()
+    info("Shutting down (the data is kept for the next run)")
+    cmd = ["docker", "compose", "down", "--remove-orphans"]
+    print("    $ " + " ".join(cmd), flush=True)
+    subprocess.run(cmd, cwd=PROJECT_DIR, start_new_session=True)
+    info("Stopped")
+
+
+def interrupt(*_: object) -> None:
+    raise KeyboardInterrupt
+
+
+def main() -> None:
+    signal.signal(signal.SIGTERM, interrupt)
+    signal.signal(signal.SIGHUP, interrupt)
+
+    check_tools()
+    try:
+        start()
+        apply_schema()
+        wait_healthy()
+        check_network()
+        summary()
+        follow_logs_until_interrupted()
+    except KeyboardInterrupt:
+        pass
+    except SystemExit:
+        info("Startup failed; last web app logs before shutting down:")
+        compose("logs", "--tail", "30", "webapp-1", "webapp-2", "webapp-3", check=False)
+        raise
+    finally:
+        shutdown()
+
+
+if __name__ == "__main__":
+    main()
