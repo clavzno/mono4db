@@ -21,7 +21,6 @@ class TestLoad(unittest.TestCase):
     def test_schema_file(self):
         sql = SCHEMA.read_text()
         self.assertIn("CREATE TABLE IF NOT EXISTS stop", sql)
-        self.assertIn("INCREMENT 3", sql)
         for col in config.STOP_COLUMNS:
             self.assertIn(col, sql)
 

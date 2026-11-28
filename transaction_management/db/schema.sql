@@ -3,8 +3,6 @@ CREATE TABLE IF NOT EXISTS stop (
     rdt_id          BIGINT NOT NULL,
     arrival_time    TIMESTAMP,
     departure_time  TIMESTAMP,
-    arrival_delay   INTEGER,
-    departure_delay INTEGER,
     station_code    TEXT   NOT NULL
 );
 

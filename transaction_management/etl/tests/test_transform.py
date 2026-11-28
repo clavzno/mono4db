@@ -42,18 +42,18 @@ class TestTransform(unittest.TestCase):
         clean, result = self._run([_r(i, "AA") for i in range(1, 8)])
         self.assertEqual(result["rows"], 7)
         self.assertEqual((result["max_stop_id"], result["max_rdt_id"]), (7, 3))
-        self.assertEqual(duckdb.sql(f"SELECT count(*) FROM '{clean}'").fetchone()[0], 7)
+        self.assertEqual(duckdb.sql(f"SELECT count(*) FROM '{clean}'").fetchall()[0][0], 7)
 
-    def test_times_are_amsterdam_clock_time_and_delays_follow_cancellation(self):
+    def test_times_are_amsterdam_clock_time(self):
         rows = [
-            _r(1, "AA", arr="2025-01-02 09:05:00+01", ad=60),
-            _r(2, "ZZ", arr="2025-07-02 09:05:00+02", ad=120, ac=True, dd=30, dc=False),
+            _r(1, "AA", arr="2025-01-02 09:05:00+01"),
+            _r(2, "ZZ", arr="2025-07-02 09:05:00+02"),
         ]
         clean, _ = self._run(rows)
         got = duckdb.sql(
-            f"SELECT stop_id, arrival_time::VARCHAR, arrival_delay, departure_delay FROM '{clean}' ORDER BY stop_id"
+            f"SELECT stop_id, arrival_time::VARCHAR FROM '{clean}' ORDER BY stop_id"
         ).fetchall()
-        self.assertEqual(got, [(1, "2025-01-02 09:05:00", 60, 0), (2, "2025-07-02 09:05:00", None, 30)])
+        self.assertEqual(got, [(1, "2025-01-02 09:05:00"), (2, "2025-07-02 09:05:00")])
 
     def test_station_merge_and_rename(self):
         rows = [_r(1, "BERHBT"), _r(2, "LAND", name="Venezia Santa Lucia"), _r(3, "LAND", name="Landgraaf"), _r(4, "ZZZ")]
@@ -64,6 +64,11 @@ class TestTransform(unittest.TestCase):
     def test_duplicate_stop_ids_are_rejected(self):
         with self.assertRaises(ValueError):
             self._run([_r(1, "AA"), _r(1, "BB")])
+
+    def test_output_has_no_delay_columns(self):
+        clean, _ = self._run([_r(1, "AA")])
+        cols = [r[0] for r in duckdb.sql(f"DESCRIBE SELECT * FROM '{clean}'").fetchall()]
+        self.assertEqual(cols, ["stop_id", "rdt_id", "arrival_time", "departure_time", "station_code"])
 
 
 if __name__ == "__main__":

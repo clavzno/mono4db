@@ -11,7 +11,7 @@ SOURCE_URL_TEMPLATE = "https://blobs.duckdb.org/nl-railway/services-{year}.csv.g
 SOURCE_TIMEZONE = "Europe/Amsterdam"
 DEFAULT_YEAR = 2025
 DEFAULT_DATE_FROM = "2025-11-01"
-DEFAULT_DATE_TO = "2025-11-01"
+DEFAULT_DATE_TO = "2025-11-07"
 
 SERVICES_COLUMNS: dict[str, str] = {
     "Service:RDT-ID": "BIGINT",
@@ -51,7 +51,7 @@ DUCKDB_MEMORY_LIMIT = os.environ.get("DDB_ETL_DUCKDB_MEMORY_LIMIT", "2GB")
 DUCKDB_THREADS = int(os.environ.get("DDB_ETL_DUCKDB_THREADS", "4"))
 
 TABLE = "stop"
-STOP_COLUMNS = ["stop_id", "rdt_id", "arrival_time", "departure_time", "arrival_delay", "departure_delay", "station_code"]
+STOP_COLUMNS = ["stop_id", "rdt_id", "arrival_time", "departure_time", "station_code"]
 
 DB_USER = "app"
 DB_NAME = "appdb"

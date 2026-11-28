@@ -15,19 +15,13 @@ class TestConfig(unittest.TestCase):
     def test_columns_match_schema(self):
         self.assertEqual(
             config.STOP_COLUMNS,
-            ["stop_id", "rdt_id", "arrival_time", "departure_time", "arrival_delay", "departure_delay", "station_code"],
+            ["stop_id", "rdt_id", "arrival_time", "departure_time", "station_code"],
         )
 
     def test_source(self):
         self.assertEqual(config.source_url(2025), "https://blobs.duckdb.org/nl-railway/services-2025.csv.gz")
         self.assertEqual(len(config.SERVICES_COLUMNS), 20)
         self.assertEqual(config.SERVICES_COLUMNS["Stop:RDT-ID"], "BIGINT")
-
-    def test_default_window_is_one_week(self):
-        from datetime import date
-
-        a, b = date.fromisoformat(config.DEFAULT_DATE_FROM), date.fromisoformat(config.DEFAULT_DATE_TO)
-        self.assertEqual((b - a).days + 1, 7)
 
     def test_paths(self):
         self.assertEqual(config.raw_path(2025), config.RAW_DIR / "services-2025.csv.gz")

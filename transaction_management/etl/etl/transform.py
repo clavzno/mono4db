@@ -47,8 +47,6 @@ def _typed_sql(staged: Path) -> str:
                rdt_id::BIGINT                                    AS rdt_id,
                (arrival_ts   AT TIME ZONE {tz})::TIMESTAMP       AS arrival_time,
                (departure_ts AT TIME ZONE {tz})::TIMESTAMP       AS departure_time,
-               (CASE WHEN NOT arrival_cancelled   THEN arrival_delay   END)::INTEGER AS arrival_delay,
-               (CASE WHEN NOT departure_cancelled THEN departure_delay END)::INTEGER AS departure_delay,
                {_station_code_sql()}::VARCHAR                    AS station_code
         FROM read_parquet({_sql_str(staged)})
         ORDER BY stop_id
