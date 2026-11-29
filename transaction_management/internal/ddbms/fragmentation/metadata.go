@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -14,6 +15,11 @@ import (
 // ErrNotBootstrapped is returned when a node has not completed initial
 // fragmentation yet.
 var ErrNotBootstrapped = errors.New("node is not bootstrapped")
+
+// metadataCache holds each pool's Metadata once its node is bootstrapped,
+// so that s0 is not read from the database on every request. It maps
+// *pgxpool.Pool to Metadata.
+var metadataCache sync.Map
 
 // Metadata holds the per-node settings stored in the ddbms_meta table
 // and sent in the body of POST /internal/bootstrap/meta.
@@ -66,6 +72,7 @@ func ApplyMetadata(ctx context.Context, pool *pgxpool.Pool, self config.NodeID, 
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit apply metadata tx: %w", err)
 	}
+	metadataCache.Delete(pool) // the next RequireBootstrapped reloads it
 	return nil
 }
 
@@ -111,9 +118,18 @@ func LoadMetadata(ctx context.Context, pool *pgxpool.Pool) (*Metadata, error) {
 	return &m, nil
 }
 
-// RequireBootstrapped loads the node's metadata and returns ErrNotBootstrapped
-// if initial fragmentation has not completed yet.
+// RequireBootstrapped returns the node's metadata, or ErrNotBootstrapped if
+// initial fragmentation has not completed yet.
+//
+// Bootstrapped metadata is read from the database once and then served from
+// memory until ApplyMetadata changes it. A node that is not bootstrapped is
+// not cached, so it notices a bootstrap that happens after it started.
 func RequireBootstrapped(ctx context.Context, pool *pgxpool.Pool) (*Metadata, error) {
+	if cached, ok := metadataCache.Load(pool); ok {
+		meta := cached.(Metadata) // a copy, so callers can't change the cache
+		return &meta, nil
+	}
+
 	meta, err := LoadMetadata(ctx, pool)
 	if err != nil {
 		return nil, err
@@ -121,5 +137,6 @@ func RequireBootstrapped(ctx context.Context, pool *pgxpool.Pool) (*Metadata, er
 	if !meta.IsBootstrapped {
 		return nil, ErrNotBootstrapped
 	}
+	metadataCache.Store(pool, *meta)
 	return meta, nil
 }

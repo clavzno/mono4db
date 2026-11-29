@@ -41,8 +41,7 @@ func health(cfg *config.Config, pool *pgxpool.Pool) http.HandlerFunc {
 			resp.DB = "down"
 			status = http.StatusServiceUnavailable
 		} else {
-			meta, err := fragmentation.LoadMetadata(ctx, pool)
-			if err != nil || !meta.IsBootstrapped {
+			if _, err := fragmentation.RequireBootstrapped(ctx, pool); err != nil {
 				status = http.StatusServiceUnavailable
 			} else {
 				resp.Bootstrapped = true
