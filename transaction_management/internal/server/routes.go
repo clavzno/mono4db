@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"transaction_management/internal/config"
+	"transaction_management/internal/crud"
 	"transaction_management/internal/ddbms/fragmentation"
 )
 
@@ -23,17 +24,20 @@ func Routes(cfg *config.Config, pool *pgxpool.Pool) http.Handler {
 	mux := http.NewServeMux()
 
 	// User API / CRUD
-	mux.HandleFunc("GET /api/stops/{stop_id}", notImplemented)
-	mux.HandleFunc("GET /api/stops", notImplemented)
+	mux.HandleFunc("GET /api/stops/{stop_id}", crud.HandleGetStop(cfg, pool))
+	mux.HandleFunc("GET /api/stops", crud.HandleGetStops(cfg, pool))
 	mux.HandleFunc("POST /api/stops", notImplemented)
 	mux.HandleFunc("PUT /api/stops/{stop_id}", notImplemented)
 	mux.HandleFunc("DELETE /api/stops/{stop_id}", notImplemented)
 
 	// Inter-node Communication
 	//	- Health checks
+	//	- Local-only read forwarding
 	//	- 2-phase commit
 	//	- Site reintegration
 	mux.HandleFunc("GET /internal/health", health(cfg, pool))
+	mux.HandleFunc("GET /internal/stops/{stop_id}", crud.HandleInternalGetStop(pool))
+	mux.HandleFunc("GET /internal/stops", crud.HandleInternalGetStops(pool))
 	mux.HandleFunc("POST /internal/2pc/prepare", notImplemented)
 	mux.HandleFunc("POST /internal/2pc/commit", notImplemented)
 	mux.HandleFunc("POST /internal/2pc/abort", notImplemented)
