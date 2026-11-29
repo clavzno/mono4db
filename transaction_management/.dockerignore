@@ -7,3 +7,4 @@ docs
 db
 docker-compose*.yaml
 Dockerfile*
+etl/.venv

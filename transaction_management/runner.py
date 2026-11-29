@@ -7,18 +7,22 @@
 
 Usage:
 
-    uv run run.py
+    uv run runner.py
+    uv run runner.py --resetAll  # DELETE every database, reload the original dump
 
 Builds and starts the 6 containers, waits until every node is healthy, checks
 the network isolation, then shows the web app logs. Press Ctrl+C to shut
 everything down. 
 
-The database volumes are kept between runs.
+Some remarks on --resetAll:
+- The database volumes are kept between runs, unless --resetAll is given.
+- The original dump is created by the ETL the first time --resetAll finds none,
+and is never overwritten after that.
 """
 
-from __future__ import annotations
-
+import argparse
 import json
+import os
 import shutil
 import signal
 import subprocess
@@ -32,6 +36,8 @@ from pathlib import Path
 PROJECT_DIR = Path(__file__).resolve().parent
 SCHEMA = PROJECT_DIR / "db" / "schema.sql"
 HEALTH_TIMEOUT_IN_S = 120
+ETL = PROJECT_DIR / "etl" / "etl.py"
+DUMP = PROJECT_DIR / "etl" / "data" / "dumps" / "central.dump"
 
 
 """
@@ -118,6 +124,56 @@ def apply_schema() -> None:
         if out.returncode != 0:
             fail(f"applying the schema to {n.db} failed:\n{out.stderr}")
         print(f"    {n.db:<16} up to date", flush=True)
+
+
+def has_rows(node: Node) -> bool:
+    out = subprocess.run(
+        ["docker", "exec", node.db, "sh", "-c",
+         'psql -tA -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT EXISTS (SELECT 1 FROM stop)"'],
+        capture_output=True, text=True,
+    )
+    if out.returncode != 0:
+        fail(f"checking `stop` on {node.db} failed:\n{out.stderr}")
+    return out.stdout.strip() == "t"
+
+
+def etl(command: str, env: dict[str, str]) -> None:
+    cmd = ["uv", "run", "--project", str(ETL.parent), "python", str(ETL), command]
+    print("    $ " + " ".join(cmd), flush=True)
+    if subprocess.run(cmd, env=env).returncode != 0:
+        fail(f"`etl.py {command}` failed; see the output above")
+
+
+def wipe() -> None:
+    info("Deleting every database")
+    compose("down", "--volumes", "--remove-orphans")
+
+
+def create_dump() -> None:
+    central = NODES[0]
+    info("No saved dump yet: running the ETL to create it (the first download is slow)")
+    password = subprocess.run(["docker", "exec", central.db, "printenv", "POSTGRES_PASSWORD"],
+                              capture_output=True, text=True, check=True).stdout.strip()
+    env = {**os.environ, "DB_PASSWORD": password}
+    etl("run", env)
+    etl("dump", env)
+
+
+def reset_central() -> None:
+    """Fill the freshly wiped C with the original data."""
+    if not DUMP.exists():
+        create_dump()
+        return
+    info("Loading the original dump into C")
+    with DUMP.open("rb") as dump:
+        out = subprocess.run(
+            ["docker", "exec", "-i", NODES[0].db, "sh", "-c",
+             'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" '
+             "--data-only --table=stop --single-transaction --exit-on-error"],
+            stdin=dump, capture_output=True,
+        )
+    if out.returncode != 0:
+        fail(f"loading the dump failed:\n{out.stderr.decode(errors='replace')}")
 
 
 def health(node: Node) -> int | None:
@@ -208,13 +264,24 @@ def interrupt(*_: object) -> None:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Run the DDBMS.")
+    parser.add_argument("--resetAll", action="store_true",
+                        help="DELETE every database, then reload the original dump")
+    args = parser.parse_args()
+
     signal.signal(signal.SIGTERM, interrupt)
     signal.signal(signal.SIGHUP, interrupt)
 
     check_tools()
     try:
+        if args.resetAll:
+            wipe()
         start()
         apply_schema()
+        if args.resetAll:
+            reset_central()
+        elif not has_rows(NODES[0]):
+            info("C has no data; use --resetAll to load it")
         wait_healthy()
         check_network()
         summary()

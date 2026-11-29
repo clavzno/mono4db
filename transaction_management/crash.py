@@ -11,7 +11,7 @@ Usage:
     uv run crash.py crash C --db    # kill C's web app and database
     uv run crash.py recover C       # start C and wait until it is healthy
 
-Nodes are C, A and B. Start the cluster with run.py first.
+Nodes are C, A and B. Start the cluster with runner.py first.
 See docs/ddbms.md, "Node Crash".
 """
 
@@ -19,7 +19,7 @@ import argparse
 import subprocess
 import time
 
-from run import HEALTH_TIMEOUT_IN_S, NODES, Node, fail, health, info
+from runner import HEALTH_TIMEOUT_IN_S, NODES, Node, fail, health, info
 
 BY_NAME = {n.name.split()[0]: n for n in NODES}
 
