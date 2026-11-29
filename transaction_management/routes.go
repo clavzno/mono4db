@@ -1,18 +1,55 @@
 package main
 
 import (
+	"embed"
+	"io/fs"
 	"net/http"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"transaction_management/internal/config"
-	"transaction_management/web"
 )
 
-// routes returns the handler for every endpoint the node serves.
+// staticFiles holds the frontend, embedded in the binary.
+var staticFiles embed.FS
+
+// routes returns the handler for every endpoint the node serves. Endpoints
+// whose handler is notImplemented answer 501 until they are built.
 func routes(cfg *config.Config, pool *pgxpool.Pool) http.Handler {
 	mux := http.NewServeMux()
+
+	// User API / CRUD
+	mux.HandleFunc("GET /api/stops/{stop_id}", notImplemented)
+	mux.HandleFunc("GET /api/stops", notImplemented)
+	mux.HandleFunc("POST /api/stops", notImplemented)
+	mux.HandleFunc("PUT /api/stops/{stop_id}", notImplemented)
+	mux.HandleFunc("DELETE /api/stops/{stop_id}", notImplemented)
+
+	// Inter-node Communication
+	//	- Health checks
+	//	- 2-phase commit
+	//	- Site reintegration
 	mux.HandleFunc("GET /internal/health", health(cfg, pool))
-	mux.Handle("/", http.FileServer(http.FS(web.Static)))
+	mux.HandleFunc("POST /internal/2pc/prepare", notImplemented)
+	mux.HandleFunc("POST /internal/2pc/commit", notImplemented)
+	mux.HandleFunc("POST /internal/2pc/abort", notImplemented)
+	mux.HandleFunc("GET /internal/2pc/status/{gid}", notImplemented)
+	mux.HandleFunc("GET /internal/log", notImplemented)
+	mux.HandleFunc("GET /internal/snapshot", notImplemented)
+
+	// Startup / Bootstrapping
+	// 	- Initial fragmentation
+	mux.HandleFunc("POST /admin/bootstrap", notImplemented)
+	mux.HandleFunc("POST /internal/bootstrap/meta", notImplemented)
+	mux.HandleFunc("POST /internal/bootstrap/rows", notImplemented)
+
+	// Frontend
+	static, _ := fs.Sub(staticFiles, "web/static")
+	mux.Handle("/", http.FileServer(http.FS(static)))
 	return mux
+}
+
+// notImplemented stands in for a handler that has not been written yet.
+func notImplemented(w http.ResponseWriter, _ *http.Request) {
+	http.Error(w, "not implemented", http.StatusNotImplemented)
 }
