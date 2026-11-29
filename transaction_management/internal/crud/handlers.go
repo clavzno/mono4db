@@ -1,6 +1,7 @@
 package crud
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -12,17 +13,39 @@ import (
 	"transaction_management/internal/httpx"
 )
 
-// writeReadError maps domain and database read errors to their HTTP status
-// codes and writes a JSON error response.
-func writeReadError(w http.ResponseWriter, err error) {
+// writeError maps domain and database errors to their HTTP status codes
+// and writes a JSON error response.
+func writeError(w http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
 	switch {
 	case errors.Is(err, ErrNotFound), errors.Is(err, pgx.ErrNoRows):
 		status = http.StatusNotFound
+	case errors.Is(err, ErrAborted):
+		status = http.StatusConflict
 	case errors.Is(err, ErrNotBootstrapped), errors.Is(err, ErrUnavailable):
 		status = http.StatusServiceUnavailable
+	case errors.Is(err, ErrNotImplemented):
+		status = http.StatusNotImplemented
 	}
 	httpx.WriteJSON(w, status, map[string]string{"error": err.Error()})
+}
+
+// decodeStopInput decodes and validates a StopInput JSON request body.
+func decodeStopInput(r *http.Request) (StopInput, error) {
+	var in StopInput
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		return StopInput{}, errors.New("invalid JSON body: " + err.Error())
+	}
+	if in.RdtID <= 0 {
+		return StopInput{}, errors.New("rdt_id must be > 0")
+	}
+	if in.StationCode == "" {
+		return StopInput{}, errors.New("station_code is required")
+	}
+	if in.HoldMS < 0 {
+		return StopInput{}, errors.New("hold_ms must be >= 0")
+	}
+	return in, nil
 }
 
 // HandleGetStop serves GET /api/stops/{stop_id}.
@@ -41,7 +64,7 @@ func HandleGetStop(cfg *config.Config, pool *pgxpool.Pool) http.HandlerFunc {
 
 		resp, err := RouteStopByID(r.Context(), cfg, pool, stopID)
 		if err != nil {
-			writeReadError(w, err)
+			writeError(w, err)
 			return
 		}
 
@@ -62,7 +85,85 @@ func HandleGetStops(cfg *config.Config, pool *pgxpool.Pool) http.HandlerFunc {
 
 		resp, err := RouteStopsByStation(r.Context(), cfg, pool, stationCode)
 		if err != nil {
-			writeReadError(w, err)
+			writeError(w, err)
+			return
+		}
+
+		httpx.WriteJSON(w, http.StatusOK, resp)
+	}
+}
+
+// HandleCreateStop serves POST /api/stops.
+// Decodes and validates StopInput (400 if invalid), calls RouteCreateStop,
+// and returns 201 Created with WriteResponse on success.
+func HandleCreateStop(cfg *config.Config, pool *pgxpool.Pool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		in, err := decodeStopInput(r)
+		if err != nil {
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+
+		resp, err := RouteCreateStop(r.Context(), cfg, pool, in)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+
+		httpx.WriteJSON(w, http.StatusCreated, resp)
+	}
+}
+
+// HandleUpdateStop serves PUT /api/stops/{stop_id}.
+// Parses stop_id and StopInput (400 if invalid), calls RouteUpdateStop,
+// and returns 200 OK with WriteResponse on success.
+func HandleUpdateStop(cfg *config.Config, pool *pgxpool.Pool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		stopID, err := strconv.ParseInt(r.PathValue("stop_id"), 10, 64)
+		if err != nil {
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid stop_id"})
+			return
+		}
+
+		in, err := decodeStopInput(r)
+		if err != nil {
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+
+		resp, err := RouteUpdateStop(r.Context(), cfg, pool, stopID, in)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+
+		httpx.WriteJSON(w, http.StatusOK, resp)
+	}
+}
+
+// HandleDeleteStop serves DELETE /api/stops/{stop_id}.
+// Parses stop_id and optional hold_ms query parameter (400 if invalid),
+// calls RouteDeleteStop, and returns 200 OK with WriteResponse on success.
+func HandleDeleteStop(cfg *config.Config, pool *pgxpool.Pool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		stopID, err := strconv.ParseInt(r.PathValue("stop_id"), 10, 64)
+		if err != nil {
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid stop_id"})
+			return
+		}
+
+		var holdMS int
+		if rawHold := r.URL.Query().Get("hold_ms"); rawHold != "" {
+			holdMS, err = strconv.Atoi(rawHold)
+			if err != nil || holdMS < 0 {
+				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "hold_ms must be a non-negative integer"})
+				return
+			}
+		}
+
+		resp, err := RouteDeleteStop(r.Context(), cfg, pool, stopID, holdMS)
+		if err != nil {
+			writeError(w, err)
 			return
 		}
 
@@ -82,7 +183,7 @@ func HandleInternalGetStop(pool *pgxpool.Pool) http.HandlerFunc {
 
 		row, err := QueryStopByID(r.Context(), pool, stopID)
 		if err != nil {
-			writeReadError(w, err)
+			writeError(w, err)
 			return
 		}
 
@@ -102,7 +203,7 @@ func HandleInternalGetStops(pool *pgxpool.Pool) http.HandlerFunc {
 
 		rows, err := QueryStopsByStation(r.Context(), pool, stationCode)
 		if err != nil {
-			writeReadError(w, err)
+			writeError(w, err)
 			return
 		}
 
