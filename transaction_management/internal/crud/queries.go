@@ -6,7 +6,7 @@ const (
 	// Parameters: $1 = stop_id.
 	queryStopByID = `
 					SELECT stop_id, rdt_id, arrival_time, departure_time, station_code
-					FROM fact_stop 
+					FROM stop 
 					WHERE stop_id = $1
 					`
 
@@ -15,8 +15,9 @@ const (
 	// Parameters: $1 = station_code.
 	queryStopsByStation = `
 					SELECT stop_id, rdt_id, arrival_time, departure_time, station_code
-					FROM fact_stop
+					FROM stop
 					WHERE station_code = $1
+					ORDER BY stop_id
 					`
 
 	// queryInsertStop inserts a new stop row and returns it via RETURNING.
