@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"os"
@@ -11,12 +12,28 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"transaction_management/internal/config"
 	"transaction_management/internal/db"
+	"transaction_management/internal/ddbms/fragmentation"
 	"transaction_management/internal/server"
 )
 
-const shutdownTimeout = 5 * time.Second
+const (
+	shutdownTimeout = 5 * time.Second
+	startupTimeout  = 5 * time.Second
+)
+
+// warmMetadataCache reads s0 into memory at startup.
+func warmMetadataCache(ctx context.Context, pool *pgxpool.Pool) {
+	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
+	defer cancel()
+	_, err := fragmentation.RequireBootstrapped(ctx, pool)
+	if err != nil && !errors.Is(err, fragmentation.ErrNotBootstrapped) {
+		log.Printf("load metadata at startup: %v", err)
+	}
+}
 
 func main() {
 	cfg, err := config.Load()
@@ -32,6 +49,8 @@ func main() {
 		log.Fatal(err)
 	}
 	defer pool.Close()
+
+	warmMetadataCache(ctx, pool)
 
 	srv := &http.Server{Addr: ":" + cfg.Port, Handler: server.Routes(cfg, pool)}
 	go func() {
