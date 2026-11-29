@@ -44,3 +44,30 @@ func PostJSON(ctx context.Context, client *http.Client, url string, payload any)
 	}
 	return nil
 }
+
+// GetJSON sends a GET request to url and returns the HTTP status code.
+// If the response is 200 OK and dst is non-nil, the JSON response body
+// is decoded into dst (which must be a pointer). A non-nil error is
+// returned on request, transport, or JSON decoding failures; non-200
+// status codes are returned to the caller with a nil error.
+func GetJSON(ctx context.Context, client *http.Client, url string, dst any) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return 0, fmt.Errorf("create request for %s: %w", url, err)
+	}
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, fmt.Errorf("get %s: %w", url, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusOK && dst != nil {
+		if err := json.NewDecoder(resp.Body).Decode(dst); err != nil {
+			return resp.StatusCode, fmt.Errorf("decode %s: %w", url, err)
+		}
+	}
+
+	return resp.StatusCode, nil
+}
