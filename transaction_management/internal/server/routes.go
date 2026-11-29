@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"transaction_management/internal/config"
+	"transaction_management/internal/ddbms/fragmentation"
 )
 
 // staticFiles holds the frontend, embedded in the binary.
@@ -42,9 +43,9 @@ func Routes(cfg *config.Config, pool *pgxpool.Pool) http.Handler {
 
 	// Startup / Bootstrapping
 	// 	- Initial fragmentation
-	mux.HandleFunc("POST /admin/bootstrap", notImplemented)
-	mux.HandleFunc("POST /internal/bootstrap/meta", notImplemented)
-	mux.HandleFunc("POST /internal/bootstrap/rows", notImplemented)
+	mux.HandleFunc("POST /admin/bootstrap", fragmentation.HandleBootstrap(cfg, pool))
+	mux.HandleFunc("POST /internal/bootstrap/meta", fragmentation.HandleBootstrapMeta(cfg, pool))
+	mux.HandleFunc("POST /internal/bootstrap/rows", fragmentation.HandleBootstrapRows(pool))
 
 	// Frontend
 	static, _ := fs.Sub(staticFiles, "static")

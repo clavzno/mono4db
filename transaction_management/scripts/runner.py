@@ -176,16 +176,70 @@ def reset_central() -> None:
         fail(f"loading the dump failed:\n{out.stderr.decode(errors='replace')}")
 
 
-def health(node: Node) -> int | None:
+def health_details(node: Node) -> tuple[int | None, dict]:
+    """Query GET /internal/health and return (http_status, parsed_json)."""
     url = f"http://localhost:{node.web_port}/internal/health"
     try:
         with urllib.request.urlopen(url, timeout=3) as resp:
-            json.loads(resp.read() or b"{}")
-            return resp.status
+            return resp.status, json.loads(resp.read() or b"{}")
     except urllib.error.HTTPError as e:
-        return e.code
+        try:
+            body = json.loads(e.read() or b"{}")
+        except json.JSONDecodeError:
+            body = {}
+        return e.code, body
     except (urllib.error.URLError, ConnectionError, TimeoutError, json.JSONDecodeError):
-        return None
+        return None, {}
+
+
+def health(node: Node) -> int | None:
+    status, _ = health_details(node)
+    return status
+
+
+def wait_db_ready() -> dict[str, bool]:
+    """Wait until every web app responds and its DB is up; return bootstrapped flags."""
+    info("Waiting for every web app to reach its database")
+    deadline = time.monotonic() + HEALTH_TIMEOUT_IN_S
+    pending = list(NODES)
+    bootstrapped: dict[str, bool] = {}
+    while pending and time.monotonic() < deadline:
+        for n in list(pending):
+            status, body = health_details(n)
+            if status in (200, 503) and body.get("db") == "up":
+                bootstrapped[n.site] = bool(body.get("bootstrapped", False))
+                pending.remove(n)
+        if pending:
+            time.sleep(2)
+    if pending:
+        for n in pending:
+            status, body = health_details(n)
+            print(f"    {n.name:<12} NOT ready (status={status}, body={body})")
+        fail(f"some nodes could not reach their database after {HEALTH_TIMEOUT_IN_S}s")
+    return bootstrapped
+
+
+def bootstrap_cluster() -> None:
+    """Trigger POST /admin/bootstrap on C and print the fragmentation summary."""
+    central = NODES[0]
+    info("Running initial fragmentation (POST /admin/bootstrap on C)")
+    req = urllib.request.Request(
+        f"http://localhost:{central.web_port}/admin/bootstrap",
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=600) as resp:
+            body = json.loads(resp.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode(errors="replace")
+        fail(f"bootstrap failed (HTTP {e.code}): {detail}")
+    except (urllib.error.URLError, ConnectionError, TimeoutError, json.JSONDecodeError) as e:
+        fail(f"bootstrap failed: {e}")
+    print(
+        f"    s0={body.get('s0')!r}, id_base={body.get('id_base')}, "
+        f"rows_a={body.get('rows_a')}, rows_b={body.get('rows_b')}",
+        flush=True,
+    )
 
 
 def wait_healthy() -> None:
@@ -282,7 +336,15 @@ def main() -> None:
             reset_central()
         elif not has_rows(NODES[0]):
             info("C has no data; use --resetAll to load it")
-        wait_healthy()
+        bootstrapped = wait_db_ready()
+        if not all(bootstrapped.values()):
+            if has_rows(NODES[0]):
+                bootstrap_cluster()
+                wait_healthy()
+            else:
+                info("Nodes are not bootstrapped yet (C has no data; use --resetAll to load and bootstrap)")
+        else:
+            wait_healthy()
         check_network()
         summary()
         follow_logs_until_interrupted()
