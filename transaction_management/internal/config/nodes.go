@@ -30,3 +30,14 @@ func (id NodeID) IsCentral() bool { return id == Central }
 
 // Name returns the node's name in the docs: "C", "A" or "B".
 func (id NodeID) Name() string { return nodeNames[id] }
+
+func (id NodeID) OtherLeaf() NodeID {
+	switch id {
+	case LeafA:
+		return LeafB
+	case LeafB:
+		return LeafA
+	default:
+		panic("unknown node: " + string(id))
+	}
+}
