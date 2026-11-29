@@ -432,12 +432,12 @@ Specification Step 4 asks us to simulate crashes while transactions are running.
 
 #### Node Crash
 
-A node is crashed for real, from outside the web app, with `crash.py` (which runs Docker commands on the host):
+A node is crashed for real, from outside the web app, with `scripts/crash.py` (which runs Docker commands on the host):
 
 | Command                      | Effect |
 | ---------------------------- | ------ |
-| `uv run crash.py crash C`    | Kills $C$'s web app (`docker kill`). With `--db`, kills its database too. Open local transactions that are not yet prepared are rolled back. Prepared transactions, `twopc_log` and `replication_log` stay in the database. |
-| `uv run crash.py recover C`  | Starts $C$'s database if it is stopped, starts its web app, and waits until the node is healthy. |
+| `uv run scripts/crash.py crash C`    | Kills $C$'s web app (`docker kill`). With `--db`, kills its database too. Open local transactions that are not yet prepared are rolled back. Prepared transactions, `twopc_log` and `replication_log` stay in the database. |
+| `uv run scripts/crash.py recover C`  | Starts $C$'s database if it is stopped, starts its web app, and waits until the node is healthy. |
 
 **Restart procedure.** This runs every time the web app process starts:
 
@@ -462,7 +462,7 @@ The participant's `PREPARE` hits `lock_timeout`, so it votes `NO` and the whole 
 
 #### Crashing During 2PC
 
-`hold_ms` keeps a write between Phase 1 and the decision while every participant is prepared. Running `crash.py crash` during that window crashes a participant or the coordinator at a known point of 2PC.
+`hold_ms` keeps a write between Phase 1 and the decision while every participant is prepared. Running `scripts/crash.py crash` during that window crashes a participant or the coordinator at a known point of 2PC.
 
 A crash after the coordinator has logged `commit` but before it sends `COMMIT` cannot be timed this way, so no test case covers it.
 
@@ -488,7 +488,7 @@ go run ./cmd/e2e --nodes http://<site1>,http://<site2>,http://<site3>
 
 - It prints `PASS` or `FAIL` for each case, and writes every case's traces and timings to a Markdown file for the technical report.
 - Each case inserts its own rows during setup, so cases do not interfere.
-- Node crashes and recoveries in the cases below use `crash.py`, so the test script runs on the Docker host.
+- Node crashes and recoveries in the cases below use `scripts/crash.py`, so the test script runs on the Docker host.
 - Each case ends by recovering every node, releasing every lock it took, and running the [Consistency Check](#consistency-check). A case passes only if that check passes.
 - During the Step 4 cases, a background client keeps writing to other rows on every node that is up. This satisfies the requirement that failures happen "when concurrent transactions are executing".
 
@@ -546,6 +546,6 @@ Every node's database has the same tables:
 7. **How are users shielded from node failure?** (specification Step 4)
    **Resolution**: any node accepts any query. Reads go to an available copy, and writes continue through [Catch-up Replication](#catch-up-replication). If the node the user is connected to is itself down, the user must switch to another node's URL; the UI lists all three.
 8. **How do we simulate crashes, and how is the system tested?**
-   **Resolution**: with real container kills for node crashes (`crash.py`) and row locks for failed writes (see [Failure Simulation](#failure-simulation)), and a test script that runs every specification case (see [Test Script](#test-script)).
+   **Resolution**: with real container kills for node crashes (`scripts/crash.py`) and row locks for failed writes (see [Failure Simulation](#failure-simulation)), and a test script that runs every specification case (see [Test Script](#test-script)).
 9. **Where is the system deployed for the demo?**
    **Resolution**: the three nodes run as containers on one server (CCS Cloud or a third-party host), which is acceptable as long as each node is on its own network. Each node's database and web app share a private network, and only the web apps share the `internode` network (see [Initialization](#initialization)).
