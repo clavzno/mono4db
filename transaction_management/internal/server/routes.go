@@ -26,9 +26,9 @@ func Routes(cfg *config.Config, pool *pgxpool.Pool) http.Handler {
 	// User API / CRUD
 	mux.HandleFunc("GET /api/stops/{stop_id}", crud.HandleGetStop(cfg, pool))
 	mux.HandleFunc("GET /api/stops", crud.HandleGetStops(cfg, pool))
-	mux.HandleFunc("POST /api/stops", notImplemented)
-	mux.HandleFunc("PUT /api/stops/{stop_id}", notImplemented)
-	mux.HandleFunc("DELETE /api/stops/{stop_id}", notImplemented)
+	mux.HandleFunc("POST /api/stops", crud.HandleCreateStop(cfg, pool))
+	mux.HandleFunc("PUT /api/stops/{stop_id}", crud.HandleUpdateStop(cfg, pool))
+	mux.HandleFunc("DELETE /api/stops/{stop_id}", crud.HandleDeleteStop(cfg, pool))
 
 	// Inter-node Communication
 	//	- Health checks
