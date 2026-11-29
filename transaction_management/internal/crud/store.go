@@ -14,7 +14,13 @@ import (
 // stop_id. Returns pgx.ErrNoRows if the row is not present locally.
 func QueryStopByID(ctx context.Context, pool *pgxpool.Pool, stopID int64) (ddbms.Row, error) {
 	// TODO (CRUD team): use queryStopByID
-	return ddbms.Row{}, errors.New("not implemented")
+	rows, err := pool.Query(ctx, queryStopByID, stopID)
+
+	if err != nil {
+		return ddbms.Row{}, err
+	}
+
+	return pgx.CollectOneRow(rows, pgx.RowToStructByName[ddbms.Row])
 }
 
 // QueryStopsByStation fetches all stops for stationCode from this node's
@@ -22,7 +28,13 @@ func QueryStopByID(ctx context.Context, pool *pgxpool.Pool, stopID int64) (ddbms
 // no rows match.
 func QueryStopsByStation(ctx context.Context, pool *pgxpool.Pool, stationCode string) ([]ddbms.Row, error) {
 	// TODO (CRUD team): use queryStopsByStation
-	return nil, errors.New("not implemented")
+	rows, err := pool.Query(ctx, queryStopByID, stationCode)
+
+	if err != nil {
+		return nil, err
+	}
+
+	return pgx.CollectRows(rows, pgx.RowToStructByName[ddbms.Row])
 }
 
 // QueryInsertStop inserts row into this node's local stop table within tx

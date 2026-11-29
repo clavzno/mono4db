@@ -4,12 +4,20 @@ package crud
 const (
 	// queryStopByID fetches a single stop row by stop_id.
 	// Parameters: $1 = stop_id.
-	queryStopByID = ``
+	queryStopByID = `
+					SELECT stop_id, rdt_id, arrival_time, departure_time, station_code
+					FROM fact_stop 
+					WHERE stop_id = $1
+					`
 
 	// queryStopsByStation fetches all stop rows for a station_code,
 	// ordered by stop_id.
 	// Parameters: $1 = station_code.
-	queryStopsByStation = ``
+	queryStopsByStation = `
+					SELECT stop_id, rdt_id, arrival_time, departure_time, station_code
+					FROM fact_stop
+					WHERE station_code = $1
+					`
 
 	// queryInsertStop inserts a new stop row and returns it via RETURNING.
 	// Parameters: $1 = stop_id, $2 = rdt_id, $3 = arrival_time,
