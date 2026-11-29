@@ -58,44 +58,38 @@ func ComputeSplit(ctx context.Context, pool *pgxpool.Pool) (s0 *string, idBase *
 }
 
 // InsertRowsToSelf inserts a batch of Rows into this Node's table
-// in a single local transaction, skipping any stop_id that already
-// exists.
+// in a single atomic statement using unnest, skipping any stop_id
+// that already exists.
 func InsertRowsToSelf(ctx context.Context, pool *pgxpool.Pool, rows []ddbms.Row) error {
 	if len(rows) == 0 {
 		return nil
 	}
 
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin insert rows tx: %w", err)
-	}
-	defer tx.Rollback(ctx)
+	n := len(rows)
+	stopIDs := make([]int64, n)
+	rdtIDs := make([]int64, n)
+	arrivalTimes := make([]*time.Time, n)
+	departureTimes := make([]*time.Time, n)
+	stationCodes := make([]string, n)
 
-	var queryBatch pgx.Batch
-	for _, row := range rows {
-		queryBatch.Queue(
-			queryInsertStop,
-			row.StopID,
-			row.RdtID,
-			row.ArrivalTime,
-			row.DepartureTime,
-			row.StationCode,
-		)
+	for i, row := range rows {
+		stopIDs[i] = row.StopID
+		rdtIDs[i] = row.RdtID
+		arrivalTimes[i] = row.ArrivalTime
+		departureTimes[i] = row.DepartureTime
+		stationCodes[i] = row.StationCode
 	}
 
-	br := tx.SendBatch(ctx, &queryBatch)
-	for i := range rows {
-		if _, err := br.Exec(); err != nil {
-			_ = br.Close()
-			return fmt.Errorf("insert stop row %d (stop_id=%d): %w", i, rows[i].StopID, err)
-		}
-	}
-	if err := br.Close(); err != nil {
-		return fmt.Errorf("close insert rows batch: %w", err)
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit insert rows tx: %w", err)
+	if _, err := pool.Exec(
+		ctx,
+		queryInsertStopBatch,
+		stopIDs,
+		rdtIDs,
+		arrivalTimes,
+		departureTimes,
+		stationCodes,
+	); err != nil {
+		return fmt.Errorf("insert %d stop rows: %w", n, err)
 	}
 
 	return nil
@@ -171,9 +165,30 @@ func streamFragment(
 // it computes s0 and id_base, distributes initial metadata to all nodes,
 // streams each leaf's horizontal fragment in batches, and marks every node
 // as bootstrapped.
+//
+// If C is already marked bootstrapped (which happens last, after both leaves
+// have succeeded), Bootstrap returns the existing summary without resetting
+// bootstrapped to false or re-streaming rows.
 func Bootstrap(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (BootstrapResult, error) {
 	if !cfg.Self.IsCentral() {
 		return BootstrapResult{}, fmt.Errorf("bootstrap must run on central node, got %s", cfg.Self)
+	}
+
+	existing, err := LoadMetadata(ctx, pool)
+	if err != nil {
+		return BootstrapResult{}, fmt.Errorf("load existing metadata on C: %w", err)
+	}
+	if existing.IsBootstrapped {
+		var rowsA, rowsB int64
+		if err := pool.QueryRow(ctx, queryCountFragments, existing.S0).Scan(&rowsA, &rowsB); err != nil {
+			return BootstrapResult{}, fmt.Errorf("count existing fragments on C: %w", err)
+		}
+		return BootstrapResult{
+			S0:     existing.S0,
+			IDBase: existing.IDBase,
+			RowsA:  rowsA,
+			RowsB:  rowsB,
+		}, nil
 	}
 
 	s0, idBase, err := ComputeSplit(ctx, pool)

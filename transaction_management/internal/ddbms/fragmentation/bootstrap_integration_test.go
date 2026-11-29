@@ -116,6 +116,30 @@ func TestIntegrationComputeSplit(t *testing.T) {
 			t.Errorf("idBase = %d, want 12", *idBase)
 		}
 	})
+
+	t.Run("tie-breaking picks smaller station_code in byte order", func(t *testing.T) {
+		pool := openIsolatedSchema(t, "tiebreak")
+		// A=1, B=2, C=1 (total=4, half=2):
+		// rows_before: A=0 (dist 2), B=1 (dist 1), C=3 (dist 1).
+		// B and C tie at distance 1; byte-order tiebreaker must pick B.
+		rows := []ddbms.Row{
+			{StopID: 1, RdtID: 10, StationCode: "C"},
+			{StopID: 2, RdtID: 10, StationCode: "B"},
+			{StopID: 3, RdtID: 10, StationCode: "B"},
+			{StopID: 4, RdtID: 10, StationCode: "A"},
+		}
+		if err := InsertRowsToSelf(ctx, pool, rows); err != nil {
+			t.Fatalf("seed rows: %v", err)
+		}
+
+		s0, _, err := ComputeSplit(ctx, pool)
+		if err != nil {
+			t.Fatalf("ComputeSplit failed: %v", err)
+		}
+		if *s0 != "B" {
+			t.Errorf("s0 = %q, want %q", *s0, "B")
+		}
+	})
 }
 
 func TestIntegrationMetadataAndIdempotency(t *testing.T) {
@@ -227,7 +251,10 @@ func TestIntegrationBootstrapEndToEndAndConsistency(t *testing.T) {
 		t.Fatalf("RowsA(%d) + RowsB(%d) != %d", res.RowsA, res.RowsB, len(seed))
 	}
 
-	// Re-running Bootstrap must be idempotent.
+	// Re-running Bootstrap on an already-bootstrapped cluster must return early
+	// without contacting leaves (and without flipping bootstrapped to false).
+	srvA.Close()
+	srvB.Close()
 	res2, err := Bootstrap(ctx, cfgC, poolC)
 	if err != nil {
 		t.Fatalf("second Bootstrap failed: %v", err)

@@ -36,7 +36,7 @@ const (
 
 	// queryComputeS0 computes the row-weighted median station_code on
 	// C so each leaf receives as close to half the rows as whole
-	// stations allow
+	// stations allow.
 	queryComputeS0 = `
 		WITH s AS (
 			SELECT station_code, count(*) AS n
@@ -47,8 +47,19 @@ const (
 			FROM s
 		)
 		SELECT station_code FROM c
-		ORDER BY abs(rows_before - (SELECT count(*) FROM stop) / 2.0)
+		ORDER BY abs(rows_before - (SELECT count(*) FROM stop) / 2.0),
+		         station_code COLLATE "C"
 		LIMIT 1
+	`
+
+	// queryCountFragments counts the rows belonging to Leaf A (< s0) and
+	// Leaf B (>= s0) on C. Used when Bootstrap is re-invoked on an
+	// already-bootstrapped cluster.
+	queryCountFragments = `
+		SELECT
+			count(*) FILTER (WHERE station_code COLLATE "C" < $1),
+			count(*) FILTER (WHERE station_code COLLATE "C" >= $1)
+		FROM stop
 	`
 
 	// queryComputeIDBase computes the smallest multiple of 3 strictly
@@ -82,13 +93,14 @@ const (
 		LIMIT $3
 	`
 
-	// queryInsertStop inserts a single stop row during bootstrap,
-	// skipping rows that already exist so an interrupted bootstrap can
-	// be retried. Parameters: $1 = stop_id, $2 = rdt_id,
-	// $3 = arrival_time, $4 = departure_time, $5 = station_code.
-	queryInsertStop = `
+	// queryInsertStopBatch inserts a batch of stop rows in a single
+	// statement using unnest, skipping rows that already exist so an
+	// interrupted bootstrap can be retried. Parameters: $1 = stop_ids,
+	// $2 = rdt_ids, $3 = arrival_times, $4 = departure_times,
+	// $5 = station_codes.
+	queryInsertStopBatch = `
 		INSERT INTO stop (stop_id, rdt_id, arrival_time, departure_time, station_code)
-		VALUES ($1, $2, $3, $4, $5)
+		SELECT * FROM unnest($1::bigint[], $2::bigint[], $3::timestamp[], $4::timestamp[], $5::text[])
 		ON CONFLICT (stop_id) DO NOTHING
 	`
 )
