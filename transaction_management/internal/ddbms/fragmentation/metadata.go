@@ -2,6 +2,7 @@ package fragmentation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 
@@ -9,6 +10,10 @@ import (
 
 	"transaction_management/internal/config"
 )
+
+// ErrNotBootstrapped is returned when a node has not completed initial
+// fragmentation yet.
+var ErrNotBootstrapped = errors.New("node is not bootstrapped")
 
 // Metadata holds the per-node settings stored in the ddbms_meta table
 // and sent in the body of POST /internal/bootstrap/meta.
@@ -104,4 +109,17 @@ func LoadMetadata(ctx context.Context, pool *pgxpool.Pool) (*Metadata, error) {
 	}
 
 	return &m, nil
+}
+
+// RequireBootstrapped loads the node's metadata and returns ErrNotBootstrapped
+// if initial fragmentation has not completed yet.
+func RequireBootstrapped(ctx context.Context, pool *pgxpool.Pool) (*Metadata, error) {
+	meta, err := LoadMetadata(ctx, pool)
+	if err != nil {
+		return nil, err
+	}
+	if !meta.IsBootstrapped {
+		return nil, ErrNotBootstrapped
+	}
+	return meta, nil
 }
