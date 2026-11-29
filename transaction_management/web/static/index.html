@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DDBMS node</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1rem; }
+    pre  { background: #f4f4f4; padding: 1rem; border-radius: 6px; }
+  </style>
+</head>
+<body>
+  <h1>DDBMS node</h1>
+  <p>Health of this node:</p>
+  <pre id="health">loading…</pre>
+  <script>
+    fetch('/internal/health')
+      .then(r => r.json())
+      .then(h => { document.getElementById('health').textContent = JSON.stringify(h, null, 2); })
+      .catch(e => { document.getElementById('health').textContent = 'error: ' + e; });
+  </script>
+</body>
+</html>
