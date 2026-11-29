@@ -7,8 +7,8 @@
 
 Usage:
 
-    uv run runner.py
-    uv run runner.py --resetAll  # DELETE every database, reload the original dump
+    uv run scripts/runner.py
+    uv run scripts/runner.py --resetAll  # DELETE every database, reload the original dump
 
 Builds and starts the 6 containers, waits until every node is healthy, checks
 the network isolation, then shows the web app logs. Press Ctrl+C to shut
@@ -33,7 +33,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-PROJECT_DIR = Path(__file__).resolve().parent
+PROJECT_DIR = Path(__file__).resolve().parent.parent
 SCHEMA = PROJECT_DIR / "db" / "schema.sql"
 HEALTH_TIMEOUT_IN_S = 120
 ETL = PROJECT_DIR / "etl" / "etl.py"

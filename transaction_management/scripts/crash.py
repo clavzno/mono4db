@@ -7,11 +7,11 @@
 
 Usage:
 
-    uv run crash.py crash C         # kill C's web app
-    uv run crash.py crash C --db    # kill C's web app and database
-    uv run crash.py recover C       # start C and wait until it is healthy
+    uv run scripts/crash.py crash C         # kill C's web app
+    uv run scripts/crash.py crash C --db    # kill C's web app and database
+    uv run scripts/crash.py recover C       # start C and wait until it is healthy
 
-Nodes are C, A and B. Start the cluster with runner.py first.
+Nodes are C, A and B. Start the cluster with scripts/runner.py first.
 See docs/ddbms.md, "Node Crash".
 """
 

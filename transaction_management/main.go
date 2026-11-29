@@ -13,6 +13,7 @@ import (
 
 	"transaction_management/internal/config"
 	"transaction_management/internal/db"
+	"transaction_management/internal/server"
 )
 
 const shutdownTimeout = 5 * time.Second
@@ -32,7 +33,7 @@ func main() {
 	}
 	defer pool.Close()
 
-	srv := &http.Server{Addr: ":" + cfg.Port, Handler: routes(cfg, pool)}
+	srv := &http.Server{Addr: ":" + cfg.Port, Handler: server.Routes(cfg, pool)}
 	go func() {
 		log.Printf("[%s] node %s listening on :%s", cfg.Self, cfg.Self.Name(), cfg.Port)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {

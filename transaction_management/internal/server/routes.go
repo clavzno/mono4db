@@ -1,4 +1,5 @@
-package main
+// Package server serves the node's HTTP API and frontend.
+package server
 
 import (
 	"embed"
@@ -11,11 +12,13 @@ import (
 )
 
 // staticFiles holds the frontend, embedded in the binary.
+//
+//go:embed static
 var staticFiles embed.FS
 
-// routes returns the handler for every endpoint the node serves. Endpoints
+// Routes returns the handler for every endpoint the node serves. Endpoints
 // whose handler is notImplemented answer 501 until they are built.
-func routes(cfg *config.Config, pool *pgxpool.Pool) http.Handler {
+func Routes(cfg *config.Config, pool *pgxpool.Pool) http.Handler {
 	mux := http.NewServeMux()
 
 	// User API / CRUD
@@ -44,7 +47,7 @@ func routes(cfg *config.Config, pool *pgxpool.Pool) http.Handler {
 	mux.HandleFunc("POST /internal/bootstrap/rows", notImplemented)
 
 	// Frontend
-	static, _ := fs.Sub(staticFiles, "web/static")
+	static, _ := fs.Sub(staticFiles, "static")
 	mux.Handle("/", http.FileServer(http.FS(static)))
 	return mux
 }
