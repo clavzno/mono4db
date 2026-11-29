@@ -1,3 +1,5 @@
 .env
 secrets
 .dev/
+etl/data
+__pycache__/
