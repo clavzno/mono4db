@@ -1,0 +1,12 @@
+[project]
+name = "transaction-management-etl"
+version = "0.1.0"
+description = "ETL that loads the NS services data into the central node"
+requires-python = ">=3.11"
+dependencies = [
+    "duckdb==1.5.6",
+    "psycopg2-binary",
+]
+
+[tool.uv]
+package = false
