@@ -31,6 +31,8 @@ func (id NodeID) IsCentral() bool { return id == Central }
 // Name returns the node's name in the docs: "C", "A" or "B".
 func (id NodeID) Name() string { return nodeNames[id] }
 
+// OtherLeaf returns the sibling leaf node (LeafB for LeafA, LeafA for LeafB).
+// It panics if id is not a leaf node.
 func (id NodeID) OtherLeaf() NodeID {
 	switch id {
 	case LeafA:
