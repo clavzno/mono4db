@@ -4,7 +4,7 @@ This document describes how we will simulate a Distributed Database Management S
 
 ## Schema
 
-All three nodes store one relation, `fact_stop`, with the same schema:
+All three nodes store one relation, `stop`, with the same schema:
 
 ```sql
 stop_id         BIGINT PRIMARY KEY,
@@ -40,7 +40,7 @@ Since each node is a fully functional, independent database, we need to:
 
 The system has three nodes: the central node $C$ and the leaf nodes $A$ and $B$.
 
-- $R$ is the full relation (`fact_stop`), and $R_N$ is the table stored on node $N$. Then $R_C = R = R_A \cup R_B$ and $R_A \cap R_B = \varnothing$.
+- $R$ is the full relation (`stop`), and $R_N$ is the table stored on node $N$. Then $R_C = R = R_A \cup R_B$ and $R_A \cap R_B = \varnothing$.
 - All tables have the same schema $S$.
 - $N^*$ is the node where a query was submitted. That node acts as the **coordinator** for the query.
 - $q$ is a query and $T(q)$ is the distributed transaction that executes it.
@@ -68,14 +68,14 @@ $$
     ```sql
     WITH s AS (
         SELECT station_code, count(*) AS n
-        FROM fact_stop GROUP BY station_code
+        FROM stop GROUP BY station_code
     ), c AS (
         SELECT station_code,
                sum(n) OVER (ORDER BY station_code COLLATE "C") - n AS rows_before
         FROM s
     )
     SELECT station_code FROM c
-    ORDER BY abs(rows_before - (SELECT count(*) FROM fact_stop) / 2.0)
+    ORDER BY abs(rows_before - (SELECT count(*) FROM stop) / 2.0)
     LIMIT 1;
     ```
 
@@ -121,6 +121,11 @@ The cases where nodes communicate:
 3. `SNAPSHOT`: if the log cannot bring a node up to date, it copies its rows again from a source (see [Full Resync](#full-resync)).
 4. `HEALTH`: nodes check whether a peer is up before routing to it, and to detect when a failed peer has recovered.
 
+**Case 3: initial fragmentation (bootstrap).**
+
+1. `META`: $C$ sends each leaf the split value $s_0$ and the base for new primary keys.
+2. `ROWS`: $C$ sends each leaf its fragment, in batches (see [Initial Fragmentation](#initial-fragmentation-bootstrap)).
+
 The table below summarizes the inter-node messages and their responses:
 
 | Request                                         | Success                        | Failure                                            |
@@ -131,7 +136,9 @@ The table below summarizes the inter-node messages and their responses:
 | `GET /internal/2pc/status/:gid`                 | `200` + `commit`/`abort`/`started` | `404` = no record, treated as `abort`         |
 | `GET /internal/log?dest=:d&after=:seq`          | `200` + entries for $d$ with a greater $seq$, in order | None: $d$ retries until it gets `200`. |
 | `GET /internal/snapshot?dest=:d`                | `200` + $d$'s rows and the current $seq$ | None: $d$ retries until it gets `200`.   |
-| `GET /internal/health`                          | `200` = up                     | `503` or timeout = down, or still catching up      |
+| `GET /internal/health`                          | `200` = up                     | `503` or timeout = down, not bootstrapped, or still catching up |
+| `POST /internal/bootstrap/meta` $(s_0, id\_base)$ | `200` = applied             | None: the operator runs the bootstrap again.       |
+| `POST /internal/bootstrap/rows` (batch of rows) | `200` = inserted               | None: the operator runs the bootstrap again.       |
 
 **Notes.** For requests whose failure response is a status code, a timeout or connection error also counts as failure. For requests with no failure response, the sender keeps retrying until it gets `200`.
 
@@ -387,6 +394,18 @@ No database is on `internode`, so a web app cannot reach another node's database
 
 We then perform health checks and connectivity checks for each node.
 
+### Initial Fragmentation (Bootstrap)
+
+*Bootstrap* is the one-time setup that takes the system from "only $C$ has data" to ready. It runs once, before any user traffic, so it does not need 2PC. It is started on $C$ with `POST /admin/bootstrap`:
+
+1. $C$ computes $s_0$ (see [Horizontal Fragmentation](#horizontal-fragmentation)) and $id\_base$, the smallest multiple of 3 greater than `max(stop_id)`.
+2. $C$ sends $s_0$ and $id\_base$ to both leaves with `POST /internal/bootstrap/meta`.
+3. $C$ sends each leaf its fragment with `POST /internal/bootstrap/rows`, in batches of a few thousand rows ordered by `stop_id`.
+4. Every node stores $s_0$ and $id\_base$, creates its `stop_id_seq` (see [New Primary Keys](#new-primary-keys)), and sets its replication positions to `0`.
+5. Last, after everything else has succeeded, every node is marked `bootstrapped`. $C$ tells the leaves with a final `POST /internal/bootstrap/meta` that includes `bootstrapped = true`.
+
+Until a node is bootstrapped, its health check returns `503` and it refuses user writes. Both internal requests are idempotent (rows that already exist are skipped), so an interrupted bootstrap can simply be run again.
+
 ### User API
 
 Every web app serves the same user-facing API and UI, so a user can work from any node. Writes address a single row by `stop_id`.
@@ -409,45 +428,55 @@ Every web app serves the same user-facing API and UI, so a user can work from an
 
 ### Failure Simulation
 
-Specification Step 4 asks us to simulate crashes while transactions are running. We support two kinds of failure: a crash of a whole node, and a fault injected at a specific point of 2PC. Admin endpoints keep working while a node is down, so the test script can always bring it back.
+Specification Step 4 asks us to simulate crashes while transactions are running. We do this from outside the web apps, which have no endpoints for it: nodes are crashed with Docker commands, and a failing write is caused at the database.
 
 #### Node Crash
 
-| Request               | Effect |
-| --------------------- | ------ |
-| `POST /admin/crash`   | The node enters **down mode**. `GET /internal/health` returns `503`, every `/api/*` and `/internal/*` request returns `503`, and background workers (log pulling, coordinator retries) stop. Open local transactions that are not yet prepared are rolled back. Prepared transactions, `twopc_log` and `replication_log` stay in the database, as they would after a real crash. |
-| `POST /admin/recover` | The node runs its restart procedure (below) and leaves down mode once it reports healthy. |
+A node is crashed for real, from outside the web app, with `crash.py` (which runs Docker commands on the host):
 
-**Restart procedure.** This runs after `POST /admin/recover` and every time the web app process starts:
+| Command                      | Effect |
+| ---------------------------- | ------ |
+| `uv run crash.py crash C`    | Kills $C$'s web app (`docker kill`). With `--db`, kills its database too. Open local transactions that are not yet prepared are rolled back. Prepared transactions, `twopc_log` and `replication_log` stay in the database. |
+| `uv run crash.py recover C`  | Starts $C$'s database if it is stopped, starts its web app, and waits until the node is healthy. |
+
+**Restart procedure.** This runs every time the web app process starts:
 
 1. **Coordinator recovery:** finish every $gid$ in `twopc_log` that is not `done` (see [2PC Recovery](#2pc-recovery)).
 2. **In-doubt resolution:** ask the coordinator about every transaction in `pg_prepared_xacts` (see [2PC Recovery](#2pc-recovery)). This step does not wait for coordinators that cannot be reached; those transactions are retried in the background.
 3. **Catch-up:** pull from every source until its log is empty (see [Catching Up](#catching-up)). Health stays `503` until this step finishes.
 4. Report healthy and start the background workers.
 
-Because the same procedure runs on process start, a real crash also works: `docker stop` or `docker kill` a web app or database container, then start it again. If only the database container is stopped, the web app's health check fails its database ping and returns `503`. The demo should show at least one real crash so the recovery is not only a flag.
+If only the database container is stopped, the web app's health check fails its database ping and returns `503`.
 
-#### Injected Faults
+#### Failing a Write
 
-`POST /admin/fault` with body `{"fault": "<name>", "count": 1}` arms a fault for the next `count` matching requests. `DELETE /admin/fault` clears all armed faults.
+To make a participant fail a write while it stays up, lock the row in its database from the host and keep the transaction open:
 
-| Fault                  | Effect on this node                                                                    | Demonstrates |
-| ---------------------- | -------------------------------------------------------------------------------------- | ------------ |
-| `vote_no`              | The next `PREPARE` votes `NO` without applying $q$.                                    | A write to this node fails, and the whole transaction aborts (Step 4 Cases #1 and #3). |
-| `crash_after_prepare`  | The next `PREPARE` prepares and votes `YES`, then the node enters down mode before `COMMIT` arrives. | Participant in-doubt recovery. |
-| `crash_after_decision` | As coordinator, the node logs `commit`, then enters down mode before sending any `COMMIT`. | Coordinator recovery, and participants blocking while they hold locks. |
+```sql
+BEGIN;
+SELECT * FROM stop WHERE stop_id = <id> FOR UPDATE;
+-- run the write now, then ROLLBACK
+```
 
-#### Inspection
+The participant's `PREPARE` hits `lock_timeout`, so it votes `NO` and the whole transaction aborts (Step 4 Cases #1 and #3).
 
-The test script and the UI use these endpoints to check the state of each node:
+#### Crashing During 2PC
 
-| Request                     | Response |
-| --------------------------- | -------- |
-| `GET /admin/rows/:stop_id`  | This node's own copy of the row, with no routing. `404` if the node does not hold it. |
-| `GET /admin/digest`         | Row count and hash (`md5` of the rows ordered by `stop_id`) of this node's `fact_stop`, computed separately for each fragment. On $C$ there is one digest for $R_A$'s rows and one for $R_B$'s. |
-| `GET /admin/state`          | Down mode, armed faults, prepared transactions, `twopc_log` entries that are not `done`, `replication_log` size per destination, and `replication_position`. |
+`hold_ms` keeps a write between Phase 1 and the decision while every participant is prepared. Running `crash.py crash` during that window crashes a participant or the coordinator at a known point of 2PC.
 
-The system is **consistent** when $C$'s digest for $R_A$'s rows equals $A$'s digest and $C$'s digest for $R_B$'s rows equals $B$'s digest, with no prepared transactions left and empty replication logs.
+A crash after the coordinator has logged `commit` but before it sends `COMMIT` cannot be timed this way, so no test case covers it.
+
+#### Consistency Check
+
+The state of each node is checked from the host, by querying its database directly. This query gives the row count and hash of one fragment ($R_A$ shown; use `>=` for $R_B$):
+
+```sql
+SELECT count(*), md5(string_agg(f::text, ',' ORDER BY stop_id))
+FROM stop f
+WHERE station_code COLLATE "C" < '<s0>';
+```
+
+The system is **consistent** when $C$'s result for $R_A$'s rows equals $A$'s and $C$'s result for $R_B$'s rows equals $B$'s, with no prepared transactions left (`pg_prepared_xacts`) and every `replication_log` empty.
 
 ### Test Script
 
@@ -459,7 +488,8 @@ go run ./cmd/e2e --nodes http://<site1>,http://<site2>,http://<site3>
 
 - It prints `PASS` or `FAIL` for each case, and writes every case's traces and timings to a Markdown file for the technical report.
 - Each case inserts its own rows during setup, so cases do not interfere.
-- Each case ends by recovering every node, clearing every fault, and running the consistency check from [Inspection](#inspection). A case passes only if that check passes.
+- Node crashes and recoveries in the cases below use `crash.py`, so the test script runs on the Docker host.
+- Each case ends by recovering every node, releasing every lock it took, and running the [Consistency Check](#consistency-check). A case passes only if that check passes.
 - During the Step 4 cases, a background client keeps writing to other rows on every node that is up. This satisfies the requirement that failures happen "when concurrent transactions are executing".
 
 In the table, $r_A$ is a row in $A$'s fragment and $r_B$ is a row in $B$'s fragment.
@@ -470,13 +500,13 @@ In the table, $r_A$ is a row in $A$'s fragment and $r_B$ is a row in $B$'s fragm
 | R2  | Step 3, #2    | Update $r_A$ at $A$ with `hold_ms=3000`. During the hold, read $r_A$ at $B$ and $C$. Read it again after the write returns. | Reads during the hold return the old value without waiting. Reads after it return the new value. |
 | R3  | Step 3, #3    | Update $r_A$ at $A$ and at $B$ at the same time, each with `hold_ms=3000`. | The second write waits for the first and then commits, about 3 s later, or it reports an abort from the lock timeout. $C$ and $A$ both hold the value of the last write that committed. |
 | F1a | Step 4, #1    | Crash $C$. Insert a row and update $r_A$ at $A$. | Both writes commit with $D = \{C\}$. $A$'s `replication_log` holds entries for $C$. |
-| F1b | Step 4, #1    | Arm `vote_no` on $C$. Update $r_A$ at $A$. | The write aborts. $r_A$ is unchanged on $A$ and $C$. |
+| F1b | Step 4, #1    | Lock $r_A$ in $C$'s database. Update $r_A$ at $A$. | The write aborts on lock timeout. $r_A$ is unchanged on $A$ and $C$. |
 | F2  | Step 4, #2    | After F1a, recover $C$. | $C$ returns `503` until it has caught up, then `200`. $C$ holds F1a's writes, and $A$'s entries for $C$ are deleted. |
 | F3a | Step 4, #3    | Crash $B$. Insert a row and update $r_B$ at $C$. | Both writes commit with $D = \{B\}$. $C$'s `replication_log` holds entries for $B$. |
-| F3b | Step 4, #3    | Arm `vote_no` on $B$. Update $r_B$ at $C$. | The write aborts. $r_B$ is unchanged on $B$ and $C$. |
+| F3b | Step 4, #3    | Lock $r_B$ in $B$'s database. Update $r_B$ at $C$. | The write aborts on lock timeout. $r_B$ is unchanged on $B$ and $C$. |
 | F4  | Step 4, #4    | After F3a, recover $B$. | $B$ catches up from $C$, then reports healthy. $B$ holds F3a's writes. |
-| X1  | Step 4        | Arm `crash_after_prepare` on $A$. Update $r_A$ at $B$. Recover $A$. | The write is reported as committed. On recovery, $A$ asks $B$ for the decision and commits. |
-| X2  | Step 4        | Arm `crash_after_decision` on $B$. Update $r_A$ at $B$. While $B$ is down, update $r_A$ at $C$. Recover $B$. | The second update aborts on lock timeout, because $r_A$ is locked by a prepared transaction. After $B$ recovers, it resends `COMMIT`, and all copies hold the first update's value. |
+| X1  | Step 4        | Update $r_A$ at $B$ with `hold_ms=3000`. Crash $A$ during the hold. Recover $A$. | The write is reported as committed. On recovery, $A$ asks $B$ for the decision and commits. |
+| X2  | Step 4        | Update $r_A$ at $B$ with `hold_ms=3000`. Crash $B$ during the hold. While $B$ is down, update $r_A$ at $C$. Recover $B$. | The second update aborts on lock timeout, because $r_A$ is locked by a prepared transaction. After $B$ recovers, it aborts the first update, and all copies keep the old value. |
 
 ### Configuration
 
@@ -493,10 +523,11 @@ Every node's database has the same tables:
 
 | Table                  | Purpose                                                                                       |
 | ---------------------- | --------------------------------------------------------------------------------------------- |
-| `fact_stop`            | The data: all rows on $C$, one fragment on $A$ or $B$.                                        |
+| `stop`            | The data: all rows on $C$, one fragment on $A$ or $B$.                                        |
 | `twopc_log`            | Coordinator log: $(gid, P'(q), \text{state})$, where $P'(q)$ is the set that was sent `PREPARE`. |
 | `replication_log`      | Row images of writes a down node missed: $(seq, gid, dest, op, stop\_id, payload)$. Entries are deleted once $dest$ acknowledges them. |
 | `replication_position` | $(source, last\_seq)$: the last log entry this node applied from each source.                  |
+| `ddbms_meta`           | $(key, value)$: $s_0$, $id\_base$ and whether the node is bootstrapped.                       |
 
 ## Questions and Resolutions
 
@@ -515,6 +546,6 @@ Every node's database has the same tables:
 7. **How are users shielded from node failure?** (specification Step 4)
    **Resolution**: any node accepts any query. Reads go to an available copy, and writes continue through [Catch-up Replication](#catch-up-replication). If the node the user is connected to is itself down, the user must switch to another node's URL; the UI lists all three.
 8. **How do we simulate crashes, and how is the system tested?**
-   **Resolution**: with admin endpoints for crashes and injected faults, plus real container stops (see [Failure Simulation](#failure-simulation)), and a test script that runs every specification case (see [Test Script](#test-script)).
+   **Resolution**: with real container kills for node crashes (`crash.py`) and row locks for failed writes (see [Failure Simulation](#failure-simulation)), and a test script that runs every specification case (see [Test Script](#test-script)).
 9. **Where is the system deployed for the demo?**
    **Resolution**: the three nodes run as containers on one server (CCS Cloud or a third-party host), which is acceptable as long as each node is on its own network. Each node's database and web app share a private network, and only the web apps share the `internode` network (see [Initialization](#initialization)).
