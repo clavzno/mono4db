@@ -26,6 +26,14 @@ const (
 		ON CONFLICT (source) DO NOTHING
 	`
 
+	// queryCreateStopIDSeq is a fmt.Sprintf template that creates this
+	// node's stop_id_seq sequence starting at id_base + NodeInsertOffset(self)
+	// with step 3. PostgreSQL does not accept $1 parameters in CREATE SEQUENCE,
+	// so the typed int64 start value is formatted with %d.
+	queryCreateStopIDSeq = `
+		CREATE SEQUENCE IF NOT EXISTS stop_id_seq START WITH %d INCREMENT BY 3
+	`
+
 	// queryComputeS0 computes the row-weighted median station_code on
 	// C so each leaf receives as close to half the rows as whole
 	// stations allow
