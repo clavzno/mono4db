@@ -1,1 +1,9 @@
 @import 'tailwindcss';
+
+@theme inline {
+  /* copied from dutch_railway-app */
+  --color-background: #f4f6f9;
+  --color-foreground: #172c4c;
+  --color-rail-blue: #123e73;
+  --color-rail-yellow: #ffd44a;
+}
