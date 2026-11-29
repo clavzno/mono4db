@@ -13,7 +13,6 @@ import (
 // QueryStopByID fetches a single stop from this node's local database by
 // stop_id. Returns pgx.ErrNoRows if the row is not present locally.
 func QueryStopByID(ctx context.Context, pool *pgxpool.Pool, stopID int64) (ddbms.Row, error) {
-	// TODO (CRUD team): use queryStopByID
 	rows, err := pool.Query(ctx, queryStopByID, stopID)
 
 	if err != nil {
@@ -27,8 +26,7 @@ func QueryStopByID(ctx context.Context, pool *pgxpool.Pool, stopID int64) (ddbms
 // local database, ordered by stop_id. Returns an empty non-nil slice if
 // no rows match.
 func QueryStopsByStation(ctx context.Context, pool *pgxpool.Pool, stationCode string) ([]ddbms.Row, error) {
-	// TODO (CRUD team): use queryStopsByStation
-	rows, err := pool.Query(ctx, queryStopByID, stationCode)
+	rows, err := pool.Query(ctx, queryStopsByStation, stationCode)
 
 	if err != nil {
 		return nil, err
