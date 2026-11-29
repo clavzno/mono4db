@@ -6,6 +6,16 @@ CREATE TABLE IF NOT EXISTS stop (
     station_code    TEXT   NOT NULL
 );
 
+-- Per-node settings written once by initial fragmentation (Step 4):
+-- 's0' (the split value), 'id_base' (see New Primary Keys), 'bootstrapped'.
+CREATE TABLE IF NOT EXISTS ddbms_meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+-- Counter for the unique part of a gid ('<site_id>-<n>').
+CREATE SEQUENCE IF NOT EXISTS gid_seq;
+
 -- Catch-up replication, source side: row images of writes a down node missed.
 -- Appends take LOCK TABLE replication_log IN EXCLUSIVE MODE (held until
 -- COMMIT/ROLLBACK PREPARED) so that seq follows commit order.
