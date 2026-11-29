@@ -5,9 +5,9 @@ type NodeID string
 
 // The three nodes.
 const (
-	Central NodeID = "site1" // C, holds every row
-	LeafA   NodeID = "site2" // A, holds fragment A
-	LeafB   NodeID = "site3" // B, holds fragment B
+	Central NodeID = "site1"
+	LeafA   NodeID = "site2"
+	LeafB   NodeID = "site3"
 )
 
 // AllNodes lists every node in the order C, A, B.
