@@ -5,12 +5,14 @@ import (
 	"embed"
 	"io/fs"
 	"net/http"
+	"sync/atomic"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"transaction_management/internal/config"
 	"transaction_management/internal/crud"
 	"transaction_management/internal/ddbms/fragmentation"
+	"transaction_management/internal/ddbms/twopc"
 )
 
 // staticFiles holds the frontend, embedded in the binary.
@@ -23,12 +25,16 @@ var staticFiles embed.FS
 func Routes(cfg *config.Config, pool *pgxpool.Pool) http.Handler {
 	mux := http.NewServeMux()
 
+	// ready stays false until startup recovery and catch-up set it (Step 12).
+	participant := &twopc.Participant{Self: cfg.Self, Pool: pool, Ready: new(atomic.Bool)}
+	coord := crud.NewCoordinator(cfg, pool, participant)
+
 	// User API / CRUD
 	mux.HandleFunc("GET /api/stops/{stop_id}", crud.HandleGetStop(cfg, pool))
 	mux.HandleFunc("GET /api/stops", crud.HandleGetStops(cfg, pool))
-	mux.HandleFunc("POST /api/stops", crud.HandleCreateStop(cfg, pool))
-	mux.HandleFunc("PUT /api/stops/{stop_id}", crud.HandleUpdateStop(cfg, pool))
-	mux.HandleFunc("DELETE /api/stops/{stop_id}", crud.HandleDeleteStop(cfg, pool))
+	mux.HandleFunc("POST /api/stops", crud.HandleCreateStop(coord))
+	mux.HandleFunc("PUT /api/stops/{stop_id}", crud.HandleUpdateStop(coord))
+	mux.HandleFunc("DELETE /api/stops/{stop_id}", crud.HandleDeleteStop(coord))
 
 	// Inter-node Communication
 	//	- Health checks
