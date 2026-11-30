@@ -40,7 +40,15 @@ func QueryStopsByStation(ctx context.Context, pool *pgxpool.Pool, stationCode st
 // inside a prepared transaction.
 func QueryInsertStop(ctx context.Context, tx pgx.Tx, row ddbms.Row) (ddbms.Row, error) {
 	// TODO (CRUD team): use queryInsertStop
-	return ddbms.Row{}, errors.New("not implemented")
+
+	rows, err := tx.Query(ctx, queryInsertStop, row.StopID, row.RdtID, row.ArrivalTime, row.DepartureTime, row.StationCode)
+
+	if err != nil {
+		return ddbms.Row{}, err
+	}
+
+	return pgx.CollectOneRow(rows, pgx.RowToStructByName[ddbms.Row])
+
 }
 
 // QueryUpdateStop updates an existing row in this node's local stop table
@@ -48,7 +56,14 @@ func QueryInsertStop(ctx context.Context, tx pgx.Tx, row ddbms.Row) (ddbms.Row, 
 // not exist locally.
 func QueryUpdateStop(ctx context.Context, tx pgx.Tx, row ddbms.Row) (ddbms.Row, error) {
 	// TODO (CRUD team): use queryUpdateStop
-	return ddbms.Row{}, errors.New("not implemented")
+
+	rows, err := tx.Query(ctx, queryUpdateStop, row.StopID, row.RdtID, row.ArrivalTime, row.DepartureTime, row.StationCode)
+
+	if err != nil {
+		return ddbms.Row{}, err
+	}
+
+	return pgx.CollectOneRow(rows, pgx.RowToStructByName[ddbms.Row])
 }
 
 // QueryDeleteStop deletes the row with stopID from this node's local stop

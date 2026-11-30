@@ -22,13 +22,23 @@ const (
 	// queryInsertStop inserts a new stop row and returns it via RETURNING.
 	// Parameters: $1 = stop_id, $2 = rdt_id, $3 = arrival_time,
 	// $4 = departure_time, $5 = station_code.
-	queryInsertStop = ``
+	queryInsertStop = `
+					INSERT INTO fact_stop (stop_id, rdt_id, arrival_time, departure_time, station_code)
+					VALUES ($1, $2, $3, $4, $5)
+					RETURNING stop_id, rdt_id, arrival_time, departure_time, station_code
+					`
 
 	// queryUpdateStop updates an existing stop row by stop_id and returns it
 	// via RETURNING.
 	// Parameters: $1 = stop_id, $2 = rdt_id, $3 = arrival_time,
 	// $4 = departure_time, $5 = station_code.
-	queryUpdateStop = ``
+	queryUpdateStop = `
+					UPDATE fact_stop
+					SET	arrival_time = $3,
+						departure_time = $4
+					WHERE stop_id = $1 AND rdt_id = $2 AND station_code = $5
+					RETURNING stop_id, rdt_id, arrival_time, departure_time, station_code
+					`
 
 	// queryDeleteStop deletes a stop row by stop_id.
 	// Parameters: $1 = stop_id.
