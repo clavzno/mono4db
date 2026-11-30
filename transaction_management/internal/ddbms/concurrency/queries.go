@@ -38,4 +38,18 @@ const (
 			SELECT 1 FROM pg_prepared_xacts
 			WHERE gid = $1 AND database = current_database()
 		)`
+
+	// The three statements below are fmt.Sprintf templates, because
+	// PostgreSQL does not accept the gid as a $1 parameter. The gid MUST pass
+	// checkGID before it is formatted in.
+
+	// queryPrepareTransaction ends the current transaction, keeping it
+	// prepared under the gid.
+	queryPrepareTransaction = `PREPARE TRANSACTION '%s'`
+
+	// queryCommitPrepared commits a prepared transaction.
+	queryCommitPrepared = `COMMIT PREPARED '%s'`
+
+	// queryRollbackPrepared rolls a prepared transaction back.
+	queryRollbackPrepared = `ROLLBACK PREPARED '%s'`
 )
