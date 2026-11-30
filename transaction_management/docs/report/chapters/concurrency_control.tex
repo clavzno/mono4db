@@ -1,0 +1,22 @@
+\section{Concurrency Control and Consistency}
+\label{sec:concurrency_control}
+
+\begin{itemize}
+	\item How do you maintain global concurrency control through your web application and update strategy? 
+	\item Update Strategy. Referencing Exercise 5 Distributed Databases,
+	\begin{itemize}
+		\item Describe your update strategy to maintain database consistency such that updates in either Node 2 or Node 3 are replicated in the central node, and any updates in the central node are replicated in either Node 2 or Node 3? Is it a master-slave or a multi-master setup, or some other setup? Justify
+		\item Illustrate with the use of an algorithm (not source code). Which isolation level (read uncommitted, read committed, read repeatable and serializable) is most appropriate for your web application to support the highest volume of concurrent transactions while leaving the database in a consistent state? Justify your decision based on your experiments.
+		\item How is data transparency supported by your data replication and update strategy?
+	\end{itemize}
+	\item Method. Explain the methodology you employed to simulate global concurrency control.
+	\begin{itemize}
+		\item Describe the setup of your experiments
+		\item Show the concurrent transactions used to simulate the experiment / test cases.
+		\item How did you validate that the concurrency control, replication and update strategies such that these will leave the database in a consistent state?
+		\item Show your test results and give your analysis.
+		\item Use tables and diagrams accordingly to present your setup, test cases, test data, and test results.
+	\end{itemize}
+	\item Discussion. Discuss key insights from your replication and update strategies and analysis of results must be supported by citing relevant literature, i.e., how do your results confirm those reported in prior works?
+
+\end{itemize}
