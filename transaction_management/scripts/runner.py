@@ -303,7 +303,7 @@ def follow_logs_until_interrupted() -> None:
 
 
 def shutdown() -> None:
-    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    for sig in (getattr(signal, n) for n in ("SIGINT", "SIGTERM", "SIGHUP") if hasattr(signal, n)):
         signal.signal(sig, signal.SIG_IGN)
     print()
     info("Shutting down (the data is kept for the next run)")
@@ -324,7 +324,12 @@ def main() -> None:
     args = parser.parse_args()
 
     signal.signal(signal.SIGTERM, interrupt)
-    signal.signal(signal.SIGHUP, interrupt)
+    
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, interrupt)
+
+    signal.signal(signal.SIGINT, interrupt) 
+    signal.signal(signal.SIGTERM, interrupt)
 
     check_tools()
     try:

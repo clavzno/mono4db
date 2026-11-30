@@ -1,15 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Header } from './components/Header';
-import { Home } from './pages/Home';
+import { RouteInfo } from './pages/RouteInfo';
 import { MakeRoute } from './pages/MakeRoute';
 import { EditRouteTime } from './pages/EditRouteTime';
-import { RouteIds } from './pages/RouteIds';
 
 const pages = [
-  { href: '#home', label: 'Home', Component: Home },
+  { href: '#route-info', label: 'Home', Component: RouteInfo },
   { href: '#make-route', label: 'Make Route', Component: MakeRoute },
   { href: '#edit-route-time', label: 'Edit Route Time', Component: EditRouteTime },
-  { href: '#route-ids', label: 'Route IDs', Component: RouteIds },
 ];
 
 export const App = () => {
