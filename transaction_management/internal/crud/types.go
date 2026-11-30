@@ -7,6 +7,7 @@ import (
 	"transaction_management/internal/config"
 	"transaction_management/internal/ddbms"
 	"transaction_management/internal/ddbms/fragmentation"
+	"transaction_management/internal/ddbms/twopc"
 )
 
 // Sentinel errors returned by distributed routing (router.go) and
@@ -19,9 +20,9 @@ var (
 	// ErrNotFound indicates the requested stop_id does not exist in the cluster.
 	ErrNotFound = errors.New("stop not found")
 	// ErrAborted indicates a distributed write transaction was aborted (e.g. lock timeout).
-	ErrAborted = errors.New("transaction aborted")
+	ErrAborted = twopc.ErrAborted
 	// ErrNotImplemented indicates a write path awaiting the 2PC coordinator.
-	ErrNotImplemented = errors.New("not implemented")
+	ErrNotImplemented = twopc.ErrNotImplemented
 )
 
 // StopInput is the JSON body accepted by POST /api/stops and PUT /api/stops/{stop_id}.
