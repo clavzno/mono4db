@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"transaction_management/internal/config"
+	"transaction_management/internal/ddbms/twopc"
 	"transaction_management/internal/httpx"
 )
 
@@ -22,7 +23,8 @@ func writeError(w http.ResponseWriter, err error) {
 		status = http.StatusNotFound
 	case errors.Is(err, ErrAborted):
 		status = http.StatusConflict
-	case errors.Is(err, ErrNotBootstrapped), errors.Is(err, ErrUnavailable):
+	case errors.Is(err, ErrNotBootstrapped), errors.Is(err, ErrUnavailable),
+		errors.Is(err, twopc.ErrUnavailable), errors.Is(err, twopc.ErrNotReady):
 		status = http.StatusServiceUnavailable
 	case errors.Is(err, ErrNotImplemented):
 		status = http.StatusNotImplemented
@@ -96,7 +98,7 @@ func HandleGetStops(cfg *config.Config, pool *pgxpool.Pool) http.HandlerFunc {
 // HandleCreateStop serves POST /api/stops.
 // Decodes and validates StopInput (400 if invalid), calls RouteCreateStop,
 // and returns 201 Created with WriteResponse on success.
-func HandleCreateStop(cfg *config.Config, pool *pgxpool.Pool) http.HandlerFunc {
+func HandleCreateStop(coord *twopc.Coordinator) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		in, err := decodeStopInput(r)
 		if err != nil {
@@ -104,7 +106,7 @@ func HandleCreateStop(cfg *config.Config, pool *pgxpool.Pool) http.HandlerFunc {
 			return
 		}
 
-		resp, err := RouteCreateStop(r.Context(), cfg, pool, in)
+		resp, err := RouteCreateStop(r.Context(), coord, in)
 		if err != nil {
 			writeError(w, err)
 			return
@@ -117,7 +119,7 @@ func HandleCreateStop(cfg *config.Config, pool *pgxpool.Pool) http.HandlerFunc {
 // HandleUpdateStop serves PUT /api/stops/{stop_id}.
 // Parses stop_id and StopInput (400 if invalid), calls RouteUpdateStop,
 // and returns 200 OK with WriteResponse on success.
-func HandleUpdateStop(cfg *config.Config, pool *pgxpool.Pool) http.HandlerFunc {
+func HandleUpdateStop(coord *twopc.Coordinator) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		stopID, err := strconv.ParseInt(r.PathValue("stop_id"), 10, 64)
 		if err != nil {
@@ -131,7 +133,7 @@ func HandleUpdateStop(cfg *config.Config, pool *pgxpool.Pool) http.HandlerFunc {
 			return
 		}
 
-		resp, err := RouteUpdateStop(r.Context(), cfg, pool, stopID, in)
+		resp, err := RouteUpdateStop(r.Context(), coord, stopID, in)
 		if err != nil {
 			writeError(w, err)
 			return
@@ -144,7 +146,7 @@ func HandleUpdateStop(cfg *config.Config, pool *pgxpool.Pool) http.HandlerFunc {
 // HandleDeleteStop serves DELETE /api/stops/{stop_id}.
 // Parses stop_id and optional hold_ms query parameter (400 if invalid),
 // calls RouteDeleteStop, and returns 200 OK with WriteResponse on success.
-func HandleDeleteStop(cfg *config.Config, pool *pgxpool.Pool) http.HandlerFunc {
+func HandleDeleteStop(coord *twopc.Coordinator) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		stopID, err := strconv.ParseInt(r.PathValue("stop_id"), 10, 64)
 		if err != nil {
@@ -161,7 +163,7 @@ func HandleDeleteStop(cfg *config.Config, pool *pgxpool.Pool) http.HandlerFunc {
 			}
 		}
 
-		resp, err := RouteDeleteStop(r.Context(), cfg, pool, stopID, holdMS)
+		resp, err := RouteDeleteStop(r.Context(), coord, stopID, holdMS)
 		if err != nil {
 			writeError(w, err)
 			return

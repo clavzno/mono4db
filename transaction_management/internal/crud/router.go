@@ -15,6 +15,7 @@ import (
 	"transaction_management/internal/config"
 	"transaction_management/internal/ddbms"
 	"transaction_management/internal/ddbms/fragmentation"
+	"transaction_management/internal/ddbms/twopc"
 	"transaction_management/internal/httpx"
 )
 
@@ -99,4 +100,79 @@ func RouteStopsByStation(ctx context.Context, cfg *config.Config, pool *pgxpool.
 		return StopsResponse{}, err
 	}
 	return StopsResponse{Data: rows, ServedBy: target}, nil
+}
+
+// rowReader gives the 2PC coordinator the current value of a row, using the
+// same routing as a user read.
+type rowReader struct {
+	cfg  *config.Config
+	pool *pgxpool.Pool
+}
+
+// Get implements twopc.Reader.
+func (rr rowReader) Get(ctx context.Context, stopID int64) (*ddbms.Row, error) {
+	resp, err := RouteStopByID(ctx, rr.cfg, rr.pool, stopID)
+	if err != nil {
+		return nil, err
+	}
+	return &resp.Data, nil
+}
+
+// NewCoordinator builds the 2PC coordinator the write routers use. local is
+// this node's participant.
+func NewCoordinator(cfg *config.Config, pool *pgxpool.Pool, local *twopc.Participant) *twopc.Coordinator {
+	return &twopc.Coordinator{
+		Cfg:   cfg,
+		Pool:  pool,
+		Local: local,
+		Read:  rowReader{cfg: cfg, pool: pool},
+	}
+}
+
+// rowFromInput builds the row a write asks for.
+func rowFromInput(stopID int64, in StopInput) *ddbms.Row {
+	return &ddbms.Row{
+		StopID:        stopID,
+		RdtID:         in.RdtID,
+		ArrivalTime:   in.ArrivalTime,
+		DepartureTime: in.DepartureTime,
+		StationCode:   in.StationCode,
+	}
+}
+
+// routeWrite runs op through 2PC. Every write goes this way, whichever node
+// received it; the coordinator decides which nodes take part.
+func routeWrite(ctx context.Context, coord *twopc.Coordinator, op fragmentation.Op, holdMS int) (WriteResponse, error) {
+	if _, err := fragmentation.RequireBootstrapped(ctx, coord.Pool); err != nil {
+		return WriteResponse{}, err
+	}
+	res, err := coord.Coordinate(ctx, op, holdMS)
+	if err != nil {
+		return WriteResponse{}, err
+	}
+	return WriteResponse{
+		Data:         res.Row,
+		GID:          res.GID,
+		Participants: res.Participants,
+		Down:         res.Down,
+		Decision:     string(res.Decision),
+	}, nil
+}
+
+// RouteCreateStop inserts a new stop. The coordinator assigns its stop_id.
+func RouteCreateStop(ctx context.Context, coord *twopc.Coordinator, in StopInput) (WriteResponse, error) {
+	op := fragmentation.Op{Kind: fragmentation.OpInsert, Row: rowFromInput(0, in)}
+	return routeWrite(ctx, coord, op, in.HoldMS)
+}
+
+// RouteUpdateStop replaces the stop with stopID.
+func RouteUpdateStop(ctx context.Context, coord *twopc.Coordinator, stopID int64, in StopInput) (WriteResponse, error) {
+	op := fragmentation.Op{Kind: fragmentation.OpUpdate, StopID: stopID, Row: rowFromInput(stopID, in)}
+	return routeWrite(ctx, coord, op, in.HoldMS)
+}
+
+// RouteDeleteStop deletes the stop with stopID.
+func RouteDeleteStop(ctx context.Context, coord *twopc.Coordinator, stopID int64, holdMS int) (WriteResponse, error) {
+	op := fragmentation.Op{Kind: fragmentation.OpDelete, StopID: stopID}
+	return routeWrite(ctx, coord, op, holdMS)
 }
