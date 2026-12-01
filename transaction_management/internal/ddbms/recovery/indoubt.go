@@ -46,12 +46,12 @@ func ResolveInDoubt(ctx context.Context, pool *pgxpool.Pool, cfg *config.Config)
 		state, ok := askStatus(ctx, cfg.URLs[coordinator], gid)
 		var err error
 		switch {
-		case !ok || state == twopc.StateStarted:
-			unresolved = append(unresolved, gid)
-		case state == twopc.StateCommit:
+		case ok && state == twopc.StateCommit:
 			err = concurrency.CommitPrepared(ctx, pool, gid)
-		default:
+		case ok && (state == twopc.StateAbort || state == twopc.StateDone):
 			err = concurrency.RollbackPrepared(ctx, pool, gid)
+		default: // no answer, started, or a state we don't know: wait
+			unresolved = append(unresolved, gid)
 		}
 		if err != nil {
 			unresolved = append(unresolved, gid)

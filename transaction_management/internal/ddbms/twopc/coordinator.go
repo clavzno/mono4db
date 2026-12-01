@@ -246,7 +246,6 @@ func (c *Coordinator) settle(gid string, active []config.NodeID) {
 func (c *Coordinator) FinishAll(gid string, active []config.NodeID, d Decision) {
 	var wg sync.WaitGroup
 	for _, id := range active {
-		wg.Add(1)
 		wg.Go(func() {
 			for !c.sendDecision(id, gid, d) {
 				time.Sleep(retryInterval)
