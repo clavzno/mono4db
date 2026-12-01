@@ -1,4 +1,4 @@
-import { useId, type ReactNode, type RefObject } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import PrimaryButton from './PrimaryButton';
 
 type Props = {
@@ -9,16 +9,14 @@ type Props = {
 };
 
 export default function ConfirmationDialog({ dialogRef, onClose, onConfirm, children }: Props) {
-    const titleId = useId();
-
     return (
         <dialog
             ref={dialogRef}
             onClose={onClose}
-            aria-labelledby={titleId}
+            title="Are you sure?"
             className="m-auto w-11/12 max-w-md rounded-lg border border-slate-300 bg-white p-6 text-foreground backdrop:bg-black/40"
         >
-            <h2 id={titleId} className="text-xl font-bold text-rail-blue">Are you sure?</h2>
+            <h2 className="text-xl font-bold text-rail-blue">Are you sure?</h2>
             <p className="mt-3 text-sm">{children}</p>
             <div className="mt-6 flex flex-wrap justify-between gap-3">
                 <button

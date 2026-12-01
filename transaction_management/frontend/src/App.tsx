@@ -25,7 +25,7 @@ export const App = () => {
   return (
     <div className="min-h-screen bg-background text-foreground">
       <Header pages={pages} currentHref={currentPage.href} />
-      <main aria-label={currentPage.label}>
+      <main>
         <Page />
       </main>
     </div>

@@ -1,12 +1,14 @@
 import { useState, type FormEvent } from 'react';
+import { createRoute } from '../api/routes';
+import PrimaryButton from '../components/PrimaryButton';
 import StationCodeLegend from '../components/StationCodeLegend';
+import stationCodes from '../data/stationCodes.json';
 
-const stationCodes = ['ABC', 'DEF', 'GHI', 'JKL', 'MNO', 'PQR', 'STU'];
 const stopCounts = [2, 3, 4, 5, 6, 7, 8, 9, 10];
-const SHOW_ERROR_PREVIEW = true;
 
 export const MakeRoute = () => {
     const [stopCount, setStopCount] = useState(3);
+    const [isSaving, setIsSaving] = useState(false);
     const [feedback, setFeedback] = useState<{ text: string; isError: boolean } | null>(null);
 
     const stopLabels = [
@@ -15,10 +17,12 @@ export const MakeRoute = () => {
         'Destination',
     ];
 
-    function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    async function handleSubmit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
+        if (isSaving) return;
 
-        const codes = new FormData(event.currentTarget)
+        const form = event.currentTarget;
+        const codes = new FormData(form)
             .getAll('stationCode')
             .map((value) => String(value).trim().toUpperCase());
 
@@ -33,12 +37,22 @@ export const MakeRoute = () => {
             return;
         }
 
-        setFeedback({ text: 'Station codes are valid. Saving is not connected yet.', isError: false });
-    }
+        setIsSaving(true);
+        setFeedback(null);
 
-    const message = SHOW_ERROR_PREVIEW
-        ? { text: 'Enter a station code for every stop.', isError: true }
-        : feedback;
+        try {
+            const routeId = await createRoute(codes);
+            form.reset();
+            setFeedback({ text: `Route ${routeId} created. Set its times on Edit Route Time.`, isError: false });
+        } catch (error) {
+            setFeedback({
+                text: error instanceof Error ? error.message : 'Could not confirm that the route was created.',
+                isError: true,
+            });
+        } finally {
+            setIsSaving(false);
+        }
+    }
 
     return (
         <section className="mx-auto max-w-6xl px-4 py-6 sm:px-8">
@@ -59,6 +73,7 @@ export const MakeRoute = () => {
                             <span className="text-sm font-medium">Number of Stops</span>
                             <select
                                 value={stopCount}
+                                disabled={isSaving}
                                 onChange={(event) => setStopCount(Number(event.target.value))}
                                 className="rounded-md border border-slate-300 bg-white px-3 py-2"
                             >
@@ -73,6 +88,8 @@ export const MakeRoute = () => {
                                 <span className="text-sm font-medium">{label} Station Code</span>
                                 <input
                                     name="stationCode"
+                                    disabled={isSaving}
+                                    list="make-route-station-codes"
                                     type="text"
                                     required
                                     className="min-w-0 rounded-md border border-slate-300 px-3 py-2 uppercase"
@@ -80,18 +97,17 @@ export const MakeRoute = () => {
                             </label>
                         ))}
 
+                        <datalist id="make-route-station-codes">
+                            {stationCodes.map((code) => <option key={code} value={code} />)}
+                        </datalist>
+
                         <div className="flex flex-wrap items-center justify-end gap-4 pt-2">
-                            {message && (
-                                <p className={`mr-auto text-sm ${message.isError ? 'text-red-700' : 'text-foreground'}`}>
-                                    {message.text}
+                            {feedback && (
+                                <p className={`mr-auto text-sm ${feedback.isError ? 'text-red-700' : 'text-foreground'}`}>
+                                    {feedback.text}
                                 </p>
                             )}
-                            <button
-                                type="submit"
-                                className="cursor-pointer rounded-md bg-rail-yellow px-5 py-2 font-semibold text-foreground hover:bg-yellow-400"
-                            >
-                                Create Route
-                            </button>
+                            <PrimaryButton type="submit" disabled={isSaving}>{isSaving ? 'Creating…' : 'Create Route'}</PrimaryButton>
                         </div>
                     </form>
                 </div>

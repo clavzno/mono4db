@@ -1,55 +1,47 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { fetchRoutes, type Route } from '../api/routes';
 import ConfirmationDialog from '../components/ConfirmationDialog';
 import PrimaryButton from '../components/PrimaryButton';
-import RouteListLegend, { type Route } from '../components/RouteListLegend';
+import RouteListLegend from '../components/RouteListLegend';
 import RouteStopVisualization from '../components/RouteStopVisualization';
-
-type RoutesResponse = {
-    data: {
-        rdt_id: number;
-        stops: {
-            stop_id: number;
-            station_code: string;
-            arrival_time: string | null;
-            departure_time: string | null;
-        }[];
-    }[];
-};
-
-const sampleRoutes: Route[] = [
-    {
-        rdtId: 1000,
-        stops: [
-            { stopId: 1, stationCode: 'ABC', arrivalTime: '2026-11-05T08:00', departureTime: '2026-11-05T08:09' },
-            { stopId: 2, stationCode: 'DEF', arrivalTime: null, departureTime: null },
-            { stopId: 3, stationCode: 'GHI', arrivalTime: null, departureTime: null },
-        ],
-    },
-    {
-        rdtId: 1001,
-        stops: [
-            { stopId: 4, stationCode: 'JKL', arrivalTime: null, departureTime: null },
-            { stopId: 5, stationCode: 'MNO', arrivalTime: null, departureTime: null },
-        ],
-    },
-];
 
 const formControlClasses = 'w-full min-w-0 rounded-md border border-slate-300 bg-white px-3 py-2 disabled:bg-slate-100';
 
 export const EditRouteTime = () => {
-    const [routes, setRoutes] = useState(sampleRoutes);
+    const [routes, setRoutes] = useState<Route[]>([]);
     const [routeId, setRouteId] = useState('');
     const [stopId, setStopId] = useState('');
     const [error, setError] = useState('');
-    const [isRefreshing, setIsRefreshing] = useState(false);
+    const [isRefreshing, setIsRefreshing] = useState(true);
     const [refreshError, setRefreshError] = useState('');
     const [pendingTimes, setPendingTimes] = useState<{ arrivalTime: string; departureTime: string } | null>(null);
     const dialogRef = useRef<HTMLDialogElement>(null);
+
+    useEffect(() => {
+        const controller = new AbortController();
+
+        async function loadRoutes() {
+            try {
+                const data = await fetchRoutes(controller.signal);
+                if (!controller.signal.aborted) setRoutes(data);
+            } catch (error) {
+                if (!controller.signal.aborted) {
+                    setRefreshError(error instanceof Error ? error.message : 'Could not load routes. Try again.');
+                }
+            } finally {
+                if (!controller.signal.aborted) setIsRefreshing(false);
+            }
+        }
+
+        void loadRoutes();
+        return () => controller.abort();
+    }, []);
 
     const route = routes.find((item) => String(item.rdtId) === routeId);
     const stops = route?.stops ?? [];
     const stopIndex = stops.findIndex((stop) => String(stop.stopId) === stopId);
     const selectedStop = stops[stopIndex];
+    // lock the form if either time has already been set
     const timesLocked = Boolean(selectedStop?.arrivalTime || selectedStop?.departureTime);
 
     async function refreshRoutes() {
@@ -59,31 +51,14 @@ export const EditRouteTime = () => {
         setRefreshError('');
 
         try {
-            const response = await fetch('/api/routes', { cache: 'no-store' });
-            if (!response.ok) {
-                setRefreshError(response.status === 404
-                    ? 'Route refresh is not available yet.'
-                    : 'Could not refresh routes. Try again.');
-                return;
-            }
-
-            const { data }: RoutesResponse = await response.json();
-            const updatedRoutes = data.map((item) => ({
-                rdtId: item.rdt_id,
-                stops: item.stops.map((stop) => ({
-                    stopId: stop.stop_id,
-                    stationCode: stop.station_code,
-                    arrivalTime: stop.arrival_time,
-                    departureTime: stop.departure_time,
-                })),
-            }));
-
+            const updatedRoutes = await fetchRoutes();
+            // keep the selection if the route and stop still exist
             const updatedRoute = updatedRoutes.find((item) => String(item.rdtId) === routeId);
             if (!updatedRoute) setRouteId('');
             if (!updatedRoute?.stops.some((stop) => String(stop.stopId) === stopId)) setStopId('');
             setRoutes(updatedRoutes);
-        } catch {
-            setRefreshError('Could not refresh routes. Try again.');
+        } catch (error) {
+            setRefreshError(error instanceof Error ? error.message : 'Could not refresh routes. Try again.');
         } finally {
             setIsRefreshing(false);
         }
@@ -97,6 +72,7 @@ export const EditRouteTime = () => {
         const data = new FormData(event.currentTarget);
         const arrivalTime = String(data.get('arrival') ?? '');
         const departureTime = String(data.get('departure') ?? '');
+        // check the departure of the previous stop in the supplied route order
         const previousDeparture = stops[stopIndex - 1]?.departureTime;
 
         if (!arrivalTime || !departureTime) {
@@ -115,6 +91,7 @@ export const EditRouteTime = () => {
         }
 
         setError('');
+        // hold both times until the user confirms
         setPendingTimes({ arrivalTime, departureTime });
         dialogRef.current?.showModal();
     }
@@ -122,6 +99,7 @@ export const EditRouteTime = () => {
     function saveTimes() {
         if (!route || !selectedStop || !pendingTimes || timesLocked) return;
 
+        // update the frontend route data after confirmation
         setRoutes((currentRoutes) =>
             currentRoutes.map((item) =>
                 item.rdtId === route.rdtId ? {
@@ -141,14 +119,11 @@ export const EditRouteTime = () => {
             <div className="min-w-0 lg:col-span-2">
                 <h1 className="mb-4 text-2xl font-bold text-rail-blue">Edit Route Time</h1>
 
+                {/** show the route line once a route is selected */}
                 {route && (
                     <div className="mb-4 rounded-lg border border-slate-300 bg-white px-3 pt-4">
                         <RouteStopVisualization
-                            stops={stops.map((stop) => ({
-                                ...stop,
-                                arrivalTime: stop.arrivalTime?.slice(11, 16) ?? null,
-                                departureTime: stop.departureTime?.slice(11, 16) ?? null,
-                            }))}
+                            stops={stops}
                             highlightedStopId={selectedStop?.stopId}
                         />
                     </div>
@@ -200,6 +175,7 @@ export const EditRouteTime = () => {
                         </select>
                     </div>
 
+                    {/** reset both fields when the selected stop or its saved times change */}
                     <fieldset key={`${stopId}:${selectedStop?.arrivalTime ?? ""}:${selectedStop?.departureTime ?? ""}`} disabled={!selectedStop || timesLocked || isRefreshing} className="grid min-w-0 gap-4 sm:grid-cols-2">
                         <label className="min-w-0">
                             <span className="mb-1 block text-sm font-medium">Arrival</span>

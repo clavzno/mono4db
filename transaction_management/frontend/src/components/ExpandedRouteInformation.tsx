@@ -1,21 +1,23 @@
+import type { RouteStop } from '../api/routes';
+import RefreshButton from './RefreshButton';
 import RouteStopVisualization from './RouteStopVisualization';
-
-type RouteStop = {
-    stopId: number;
-    stationCode: string;
-    arrivalTime: string | null;
-    departureTime: string | null;
-};
 
 type Props = {
     rdtId: number;
     stops: RouteStop[];
+    onRefresh: () => void;
+    isRefreshing: boolean;
+    refreshError: string;
 };
 
-export default function ExpandedRouteInformation({ rdtId, stops }: Props) {
+export default function ExpandedRouteInformation({ rdtId, stops, onRefresh, isRefreshing, refreshError }: Props) {
     return (
         <section className="mt-6 max-w-xl rounded-lg border border-slate-300 bg-white p-4 sm:p-6">
-            <h2 className="mb-4 text-xl font-bold text-rail-blue">ID {rdtId}</h2>
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-xl font-bold text-rail-blue">ID {rdtId}</h2>
+                <RefreshButton onRefresh={onRefresh} isRefreshing={isRefreshing} />
+            </div>
+            {refreshError && <p className="mb-3 text-sm text-red-700">{refreshError}</p>}
             <RouteStopVisualization stops={stops} />
             <div className="overflow-x-auto rounded-md border border-slate-300">
                 <table className="w-full whitespace-nowrap text-left text-sm">
