@@ -10,7 +10,7 @@ The following constraints are considered in the implementation of the ETL pipeli
 \begin{enumerate}
     \item Because the uncompressed CSV file is 3.37\,GB and risks exhausting available RAM under full ingestion, we delegate all parsing and transformation to DuckDB \cite{raasveldt2019duckdb}. DuckDB processes the input out-of-core in a streaming pipeline, constrained to a 2\,GB memory limit and 4 execution threads.
     \item Row-by-row \sql{INSERT} statements are slow at this volume. Each inserted row updates every index on the table and is checked against every foreign key. The PostgreSQL documentation recommends loading large tables with \sql{COPY}, creating indexes after the data is in, and dropping foreign key constraints during the load \cite{postgresql2025populating}.
-    \item Only the data from 01-11-2025 to 07-11-2025 is used, rather than the full year. There is a total of X stops within that time window in the database.
+    \item Only the data from 01-11-2025 to 07-11-2025 is used, rather than the full year. There is a total of 444166 stops within that time window in the database.
     \item The ETL loads the data onto the central node only. The distribution of the data to the two leaf nodes is done after the ETL by the central node's fragmentation. The ETL has no knowledge on how the data is split.
 \end{enumerate}
 
@@ -37,7 +37,7 @@ The run \texttt{dutch\_railway\_etl} runs three stages in sequence (Figure~\ref{
 \subsubsection{Transform}
 \label{subsubsec:transformation}
 
-The transform stage runs one SQL query over the staged file in DuckDB that produces the \texttt{stop} table. The query applies the station code corrections, converts the arrival and departure times to Dutch local time, and writes its result to a Parquet file ordered by \texttt{stop_id}. Table X lists the rules applied to individual columns.
+The transform stage runs one SQL query over the staged file in DuckDB that produces the \texttt{stop} table. The query applies the station code corrections, converts the arrival and departure times to Dutch local time, and writes its result to a Parquet file ordered by \texttt{stop\_id}. Table~\ref{tab:transformation_rules} lists the rules applied to individual columns.
 
 \begin{table*}[t]
     \centering
@@ -61,7 +61,7 @@ The transform stage runs one SQL query over the staged file in DuckDB that produ
     \end{tabular}
 \end{table*}
 
-After writing the table, the transform stage checks it before anything is loaded. It verifies that \texttt{stop} has as many rows as the staged file, that stop_id is unique, that no station_code is NULL or empty, and that no merged station code remains.
+After writing the table, the transform stage checks it before anything is loaded. It verifies that \texttt{stop} has as many rows as the staged file, that stop\_id is unique, that no station\_code is NULL or empty, and that no merged station code remains.
 
 \subsubsection{Load}
 \label{subsubsec:loading}
@@ -81,5 +81,5 @@ The last stage writes the \texttt{stop} table to a \texttt{pg\_dump} archive in 
 The warehouse enforces the following constraints.
 \begin{itemize}
     \item \textbf{Primary keys} on \texttt{stop\_id}
-    \item \textbf{Not NULL} on \texttt{rdt_id} and \texttt{station_code}.
+    \item \textbf{Not NULL} on \texttt{rdt\_id} and \texttt{station\_code}.
 \end{itemize}
