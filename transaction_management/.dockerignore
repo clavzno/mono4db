@@ -8,3 +8,5 @@ db
 docker-compose*.yaml
 Dockerfile*
 etl/.venv
+frontend/node_modules
+frontend/dist
