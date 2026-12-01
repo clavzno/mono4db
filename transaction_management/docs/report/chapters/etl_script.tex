@@ -25,7 +25,7 @@ The following constraints are considered in the implementation of the ETL pipeli
 \label{fig:etl_stages}
 \end{figure}
 
-The run \texttt{dutch\_railway\_etl} runs three stages in sequence (Figure~\ref{fig:etl_stages}). Each task retries twice before failing. Every file the pipeline writes is first written under a temporary \texttt{.part} name and then renamed, so a failed stage never leaves a half-written file in place of a complete one.
+The run \texttt{dutch\_railway\_etl} runs three stages in sequence. Each task retries twice before failing. Every file the pipeline writes is first written under a temporary \texttt{.part} name and then renamed, so a failed stage never leaves a half-written file in place of a complete one.
 
 \subsubsection{Extract}
 \label{subsubsec:extraction}
