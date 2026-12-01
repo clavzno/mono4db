@@ -1,29 +1,35 @@
-// Package crud implements distributed CRUD operations on the stop table.
+// Package crud implements the distributed CRUD operations on the stop table.
+// "Self" is the node that received the request. Any node accepts any request.
 //
-// In the documentation below, "Self" refers to the node where the query
-// was received.
+// # Layers
 //
-// # Architecture / How a Query Is Handled
+//  1. handlers.go parses HTTP input and writes the response and status code.
+//  2. router.go decides where the request goes.
+//  3. store.go runs single-node queries.
 //
-// A query flows through three layers (top-down):
+// # Reads
 //
-//  1. handler (handlers.go): Parses the HTTP input from the web
-//     application and writes the JSON response and status code.
-//  2. router (router.go): Routes the query to Self's local database if
-//     possible; otherwise forwards it to the central node C (if healthy)
-//     or to the sibling/owning leaf.
-//  3. local (store.go): Executes the query locally on Self's database.
-//     Think of this as the usual CRUD functions on a non-distributed DBMS.
+// Reads use no locks and no 2PC. If Self is caught up and holds the data, it
+// answers itself. Otherwise fragmentation.ReadTargets picks the nodes: C if it is
+// up, else the leaves that can hold the row. The response says which node
+// answered (served_by).
 //
-// # Source Files
+// If a stop_id is not found but one of the nodes that could hold it did not
+// answer, the result is 503, not 404: the row may exist.
 //
-//   - handlers.go: Handle* HTTP handlers for /api/stops and
-//     /internal/stops.
-//   - router.go: Route* distributed read routing. Checks Self's local
-//     database first, then falls back to C if healthy, else the sibling
-//     or owning leaf.
-//   - store.go: Query* local queries on Self's database.
-//   - queries.go: SQL query constants used by store.go.
-//   - types.go: Response structs (StopResponse, StopsResponse) and
-//     sentinel errors.
+// /internal/stops... reads only Self's data, never forwards, and answers 503
+// while Self is catching up.
+//
+// # Writes
+//
+// Every write goes through twopc.Coordinator, which handles the participants,
+// the locks and nodes that are down. hold_ms pauses it between the two phases.
+//
+// # Status codes
+//
+//	200/201  : done
+//	400      : bad input
+//	404      : no such stop
+//	409      : a participant voted NO, so the write was aborted
+//	503      : not bootstrapped, catching up, or too many nodes down
 package crud

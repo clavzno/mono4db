@@ -7,9 +7,7 @@ import (
 	"strconv"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
-	"transaction_management/internal/config"
 	"transaction_management/internal/ddbms/twopc"
 	"transaction_management/internal/httpx"
 )
@@ -24,10 +22,8 @@ func writeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrAborted):
 		status = http.StatusConflict
 	case errors.Is(err, ErrNotBootstrapped), errors.Is(err, ErrUnavailable),
-		errors.Is(err, twopc.ErrUnavailable), errors.Is(err, twopc.ErrNotReady):
+		errors.Is(err, twopc.ErrNotReady):
 		status = http.StatusServiceUnavailable
-	case errors.Is(err, ErrNotImplemented):
-		status = http.StatusNotImplemented
 	}
 	httpx.WriteJSON(w, status, map[string]string{"error": err.Error()})
 }
@@ -52,11 +48,11 @@ func decodeStopInput(r *http.Request) (StopInput, error) {
 
 // HandleGetStop serves GET /api/stops/{stop_id}.
 // Parses stop_id (400 if invalid), calls RouteStopByID, and maps:
-//   - nil                -> 200 with StopResponse
-//   - ErrNotFound        -> 404
-//   - ErrNotBootstrapped -> 503
-//   - ErrUnavailable     -> 503
-func HandleGetStop(cfg *config.Config, pool *pgxpool.Pool) http.HandlerFunc {
+//   - nil                : 200 with StopResponse
+//   - ErrNotFound        : 404
+//   - ErrNotBootstrapped : 503
+//   - ErrUnavailable     : 503
+func HandleGetStop(n Node) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		stopID, err := strconv.ParseInt(r.PathValue("stop_id"), 10, 64)
 		if err != nil {
@@ -64,7 +60,7 @@ func HandleGetStop(cfg *config.Config, pool *pgxpool.Pool) http.HandlerFunc {
 			return
 		}
 
-		resp, err := RouteStopByID(r.Context(), cfg, pool, stopID)
+		resp, err := RouteStopByID(r.Context(), n, stopID)
 		if err != nil {
 			writeError(w, err)
 			return
@@ -77,7 +73,7 @@ func HandleGetStop(cfg *config.Config, pool *pgxpool.Pool) http.HandlerFunc {
 // HandleGetStops serves GET /api/stops?station_code=:code.
 // Validates non-empty station_code (400 if missing), calls RouteStopsByStation,
 // and maps nil -> 200 with StopsResponse, ErrNotBootstrapped/ErrUnavailable -> 503.
-func HandleGetStops(cfg *config.Config, pool *pgxpool.Pool) http.HandlerFunc {
+func HandleGetStops(n Node) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		stationCode := r.URL.Query().Get("station_code")
 		if stationCode == "" {
@@ -85,7 +81,7 @@ func HandleGetStops(cfg *config.Config, pool *pgxpool.Pool) http.HandlerFunc {
 			return
 		}
 
-		resp, err := RouteStopsByStation(r.Context(), cfg, pool, stationCode)
+		resp, err := RouteStopsByStation(r.Context(), n, stationCode)
 		if err != nil {
 			writeError(w, err)
 			return
@@ -175,15 +171,20 @@ func HandleDeleteStop(coord *twopc.Coordinator) http.HandlerFunc {
 
 // HandleInternalGetStop serves GET /internal/stops/{stop_id} (local-only, never forwards).
 // Calls QueryStopByID and returns 200 with ddbms.Row, 404 on pgx.ErrNoRows, or 400/500.
-func HandleInternalGetStop(pool *pgxpool.Pool) http.HandlerFunc {
+func HandleInternalGetStop(n Node) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !n.Ready.Load() {
+			writeError(w, twopc.ErrNotReady)
+			return
+		}
+
 		stopID, err := strconv.ParseInt(r.PathValue("stop_id"), 10, 64)
 		if err != nil {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid stop_id"})
 			return
 		}
 
-		row, err := QueryStopByID(r.Context(), pool, stopID)
+		row, err := QueryStopByID(r.Context(), n.Pool, stopID)
 		if err != nil {
 			writeError(w, err)
 			return
@@ -195,15 +196,20 @@ func HandleInternalGetStop(pool *pgxpool.Pool) http.HandlerFunc {
 
 // HandleInternalGetStops serves GET /internal/stops?station_code=:code (local-only, never forwards).
 // Calls QueryStopsByStation and returns 200 with []ddbms.Row, or 400/500.
-func HandleInternalGetStops(pool *pgxpool.Pool) http.HandlerFunc {
+func HandleInternalGetStops(n Node) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !n.Ready.Load() {
+			writeError(w, twopc.ErrNotReady)
+			return
+		}
+
 		stationCode := r.URL.Query().Get("station_code")
 		if stationCode == "" {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "station_code query parameter is required"})
 			return
 		}
 
-		rows, err := QueryStopsByStation(r.Context(), pool, stationCode)
+		rows, err := QueryStopsByStation(r.Context(), n.Pool, stationCode)
 		if err != nil {
 			writeError(w, err)
 			return

@@ -16,13 +16,11 @@ var (
 	// ErrNotBootstrapped indicates the node has not finished initial fragmentation.
 	ErrNotBootstrapped = fragmentation.ErrNotBootstrapped
 	// ErrUnavailable indicates no reachable peer could serve the request.
-	ErrUnavailable = errors.New("required node is unavailable")
+	ErrUnavailable = fragmentation.ErrUnavailable
 	// ErrNotFound indicates the requested stop_id does not exist in the cluster.
 	ErrNotFound = errors.New("stop not found")
 	// ErrAborted indicates a distributed write transaction was aborted (e.g. lock timeout).
 	ErrAborted = twopc.ErrAborted
-	// ErrNotImplemented indicates a write path awaiting the 2PC coordinator.
-	ErrNotImplemented = twopc.ErrNotImplemented
 )
 
 // StopInput is the JSON body accepted by POST /api/stops and PUT /api/stops/{stop_id}.
