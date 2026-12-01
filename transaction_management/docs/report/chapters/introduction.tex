@@ -1,0 +1,60 @@
+\section{Introduction}
+\label{sec:introduction}
+
+The Dutch railway network is very highly utilized compared to those of other countries. NS and several other operators run their trains on the same infrastructure, and recording the stops of every train for a whole year therefore means working with tens of millions of stop events. Considering this volume, a single database server is both a bottleneck and a single point of failure, so records are better in a distributed database where they are spread over several nodes that can keep serving them when one of them fails.
+
+This paper describes how we turned raw Dutch railway records into a distributed database with three nodes as well as a CRUD web application. This section defines the railway and database terms used in the paper, describes the dataset, summarizes the exploratory data analysis (EDA) that shaped the design, describes the application, and states who the system is for.
+
+The code is available at \url{https://github.com/zrygan/mono4db}, in \texttt{transaction\_management/}.
+
+\subsection{Definition of Terms}
+\label{subsec:definitions}
+
+\begin{itemize}
+    \item \textbf{Service.} One scheduled train trip from its origin to its terminus, identified in the dataset by \texttt{Service:RDT-ID}.
+    \item \textbf{Stop.} One call of a service at one station, identified by \texttt{Stop:RDT-ID}. A stop has an arrival, a departure, or both. A service is made up of one or more stops, and this two-level structure gives the warehouse its two fact tables.
+    \item \textbf{RDT.} Short for \emph{Rijden de Treinen} (``Are the trains running''), the Dutch service that collects the real-time departure data published by the national operator NS and keeps the archive this dataset comes from \cite{rijdendetreinen, szarnyas2024railway}. The prefix in the identifier names refers to this source.
+\end{itemize}
+
+\subsection{Dataset Description}
+\label{subsec:dataset}
+
+The dataset covers every service on the Dutch network in the 2025 calendar year. It contains $22{,}226{,}311$ rows. Each row is one stop of one service. The rows cover $2{,}402{,}665$ services over 365 days and 578 station codes, a count that includes stations outside the Netherlands served by international trains.
+
+Each row has 20 columns that fall into two groups. The \texttt{Service:*} columns describe the whole trip and repeat on every stop of it. These are the service identifier, date, type (e.g., ``Intercity'' or ``Sprinter''), operating company, train number, the two cancellation flags, and the maximum delay of the trip. The \texttt{Stop:*} columns describe one stop. These are the stop identifier, the station code and name, the arrival and departure times with their delays and cancellation flags, the planned and actual platform, and a platform change flag.
+
+Only five of these columns are kept in the database: the stop identifier, the service identifier, the arrival time, the departure time, and the station code. Rather than using the entire dataset, only the data within a window of seven days (01-11-25 to 07-11-25) is used rather than the whole year.
+
+\subsection{Exploratory Data Analysis}
+\label{subsec:eda}
+
+To help inform the data warehousing stage, we first profiled the entire database via EDA.
+
+\subsubsection{Null values}
+The arrival and departure time columns contains null values. Specifically, the first stop of a service will typically have a null value in its arrival time, as there's no station that the train arrives from. The last stop of a service will also typically have a null value in its departure time, for the same reason. These nulls are not missing data, but part of describing the structure of a service, so the ETL pipeline keeps these nulls as they are. It is always either the arrival or departure time that has a null value, and never both.
+
+\subsubsection{Cancelled stops}
+Despite being cancelled, a cancelled stop still has an arrival and departure time, based on what was initially planned. A cancelled stop does not have null values, unless there was no arrival or departure planned (such as at the start or end of the service). The only column with definite information on cancelled stops is the cancelled flags. In consideration of the scope of the project, these were not kept. As a result, cancelled stops look the same as a served stop, which considering the scope of the application is acceptable as there are no reports on cancellations.
+
+\subsubsection{Null time columns mid-route}
+
+In the loaded seven-day window (01-11-2025 to 07-11-2025), the stop table has 48312 null arrivals and 48328 null departures across 48300 services. A total of 46 stops contain null values on either the arrival time or departure time (never both) despite not being the earliest or last stop in the service. 
+
+From the 46, 12 of them contained null values in their arrival time, while 34 of them contained null values in their departure time. There is no stop with null values on both arrival and departure time. These stops are not consistent with the rest of the dataset, and the possible reasoning found upon inspecting the services where these occured is that these services either: 
+\begin{enumerate}
+    \item Changed train ID mid-service. This is more common in the stops with null departure times. In these stops, another stop follows with the same arrival time as the stop with the null departure time, but with a different train ID.
+    \item Unplanned stops. The larger Dutch railway dataset contains information showing where stops were expected to stop at, and some of the stops in the windowed data used in the application would have unplanned stops in the service.
+    \item Unfinished data. Some stops contained null values but had a seemingly consistent service despite that. No proven conclusion can be found on why these stops had null timestamps, but it is possible that the recording of the time of these stops were simply never made.
+\end{enumerate}
+
+\subsection{Intended Use and Users}
+\label{subsec:usage_users}
+
+The warehouse is designed for three kinds of operations. It is designed to look up routes and their stops, creating new routes, and recording the arrival and departure times of the stops of a route. Additionally, it needs to maintain operation even when one of the three nodes are down.
+
+These operations serve three groups of users.
+\begin{enumerate}
+    \item \textbf{Timetable planners}, who need to create new routes as well as look up existing ones.
+    \item \textbf{Train operators and dispatchers}, who need to record the arrival and departure times of their services.
+    \item \textbf{Data engineers}, who can use the system as a test case for fragmenting, replicating, and keeping consistent a large dataset across multiple database nodes.
+\end{enumerate}

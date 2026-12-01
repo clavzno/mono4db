@@ -1,0 +1,85 @@
+\section{Extract-Transform-Load (ETL) Script}
+\label{sec:etl_script}
+
+The ETL pipeline takes the raw 2025 file from its source, converts it into the tables of the warehouse, and loads them into PostgreSQL 17. It is implemented in Python.
+
+\subsection{Design Constraints}
+\label{subsec:etl_constraints}
+
+The following constraints are considered in the implementation of the ETL pipeline:
+\begin{enumerate}
+    \item Because the uncompressed CSV file is 3.37\,GB and risks exhausting available RAM under full ingestion, we delegate all parsing and transformation to DuckDB \cite{raasveldt2019duckdb}. DuckDB processes the input out-of-core in a streaming pipeline, constrained to a 2\,GB memory limit and 4 execution threads.
+    \item Row-by-row \sql{INSERT} statements are slow at this volume. Each inserted row updates every index on the table and is checked against every foreign key. The PostgreSQL documentation recommends loading large tables with \sql{COPY}, creating indexes after the data is in, and dropping foreign key constraints during the load \cite{postgresql2025populating}.
+    \item Only the data from 01-11-2025 to 07-11-2025 is used, rather than the full year. There is a total of 444166 stops within that time window in the database.
+    \item The ETL loads the data onto the central node only. The distribution of the data to the two leaf nodes is done after the ETL by the central node's fragmentation. The ETL has no knowledge on how the data is split.
+\end{enumerate}
+
+\subsection{Pipeline Architecture}
+\label{subsec:etl_architecture}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/etl_stages.png}
+\caption{Stages of the \texttt{dutch\_railway\_etl}.}
+\Description{The Airflow DAG runs an extract task group of five tasks, then a transform task, and a load task, in sequence.}
+\label{fig:etl_stages}
+\end{figure}
+
+The run \texttt{dutch\_railway\_etl} runs three stages in sequence. Each task retries twice before failing. Every file the pipeline writes is first written under a temporary \texttt{.part} name and then renamed, so a failed stage never leaves a half-written file in place of a complete one.
+
+\subsubsection{Extract}
+\label{subsubsec:extraction}
+
+\texttt{fetch\_remote\_metadata} sends an HTTP \texttt{HEAD} request to the source and reads the file size and \texttt{ETag}. \texttt{download} skips the download when a local copy exists whose size and \texttt{ETag} match the values saved in a sidecar file from the previous run. Otherwise it streams the file to disk in 1\,MiB chunks and checks the number of bytes received against the reported size before renaming the file. \texttt{validate\_header} reads only the first line of the compressed file and checks that the column names and their order match the expected 20 columns.
+
+\texttt{stage\_window} then has DuckDB read the CSV with an explicit type for every column instead of letting it guess types, keep only the rows whose Service:Date falls in the 01-11-2025 to 07-11-2025 window, and write the 11 columns to a Zstandard-compressed Parquet file. The session time zone is set to \texttt{Europe/Amsterdam} so that all timestamps are read in Dutch local time. Finally, \texttt{profile\_staged} checks that the staged file is not empty, that every service date falls in the requested window, and that \texttt{Stop:RDT-ID} is unique.
+
+\subsubsection{Transform}
+\label{subsubsec:transformation}
+
+The transform stage runs one SQL query over the staged file in DuckDB that produces the \texttt{stop} table. The query applies the station code corrections, converts the arrival and departure times to Dutch local time, and writes its result to a Parquet file ordered by \texttt{stop\_id}. Table~\ref{tab:transformation_rules} lists the rules applied to individual columns.
+
+\begin{table*}[t]
+    \centering
+    \small
+    \caption{Transformation rules}
+    \Description{Rules applied to individual columns of the stop table during the transform stage.}
+    \label{tab:transformation_rules}
+    \begin{tabular}{>{\raggedright\arraybackslash}p{0.27\textwidth} >{\raggedright\arraybackslash}p{0.68\textwidth}}
+        \toprule
+        \textbf{Column} & \textbf{Rule} \\
+        \midrule
+        \texttt{stop.station\_code} &
+        \texttt{LAND} with the name Venezia Santa Lucia becomes \texttt{VENEZ}, and \texttt{BERHBT} becomes \texttt{BERHBL}. Each code then names exactly one station, and Berlin Hbf has one code. \\
+        \addlinespace
+        \texttt{stop.arrival\_time}, \texttt{stop.departure\_time} &
+        The timestamp is converted to Europe/Amsterdam local time and stored without a time zone. A missing arrival at the origin or a missing departure at the terminus stays \sql{NULL}. \\
+        \addlinespace
+        \texttt{stop.stop\_id}, \texttt{stop.rdt\_id} &
+        Cast to \texttt{BIGINT}. \\
+        \bottomrule
+    \end{tabular}
+\end{table*}
+
+After writing the table, the transform stage checks it before anything is loaded. It verifies that \texttt{stop} has as many rows as the staged file, that stop\_id is unique, that no station\_code is NULL or empty, and that no merged station code remains.
+
+\subsubsection{Load}
+\label{subsubsec:loading}
+
+The load stage puts the transformed table into the central node of the PostgreSQL cluster. It runs as a single transaction, so a run that fails leaves no partly loaded table behind.
+
+The loader creates the tables from \texttt{schema.sql}, truncates \texttt{stop}, and copies the rows into PostgreSQL with \sql{COPY}. Since \texttt{stop} has no indexes or foreign keys besides its primary key, nothing needs to be dropped and rebuilt around the copy. The finished table has all the constraints defined in \texttt{schema.sql}. Because the table is truncated first, running the load again with the same window gives the same result.
+
+\subsubsection{Dump}
+\label{subsubsec:dump}
+
+The last stage writes the \texttt{stop} table to a \texttt{pg\_dump} archive in custom format.
+
+\subsection{Schema Constraints}
+\label{subsec:schema_constraints}
+
+The warehouse enforces the following constraints.
+\begin{itemize}
+    \item \textbf{Primary keys} on \texttt{stop\_id}
+    \item \textbf{Not NULL} on \texttt{rdt\_id} and \texttt{station\_code}.
+\end{itemize}
