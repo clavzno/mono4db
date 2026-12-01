@@ -45,8 +45,22 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /internal/bootstrap/meta", fragmentation.HandleBootstrapMeta(cfg, pool))
 	mux.HandleFunc("POST /internal/bootstrap/rows", fragmentation.HandleBootstrapRows(pool))
 
-	// Frontend
+	// Without these, a GET on a POST-only path would reach the frontend.
+	for _, path := range []string{
+		"/internal/2pc/prepare", "/internal/2pc/commit", "/internal/2pc/abort",
+		"/admin/bootstrap", "/internal/bootstrap/meta", "/internal/bootstrap/rows",
+	} {
+		mux.HandleFunc("GET "+path, postOnly)
+	}
+
+	// Frontend. GET only, so that other methods on the paths above get 405.
 	static, _ := fs.Sub(staticFiles, "static")
-	mux.Handle("/", http.FileServer(http.FS(static)))
+	mux.Handle("GET /", http.FileServer(http.FS(static)))
 	return mux
+}
+
+// postOnly answers 405 for a path that only accepts POST.
+func postOnly(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Allow", http.MethodPost)
+	http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 }
