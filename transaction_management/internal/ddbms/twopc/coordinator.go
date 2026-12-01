@@ -65,16 +65,37 @@ func (c *Coordinator) Coordinate(ctx context.Context, op fragmentation.Op, holdM
 		return Result{}, err
 	}
 
-	var n int64
-	if err := c.Pool.QueryRow(ctx, queryNextGID).Scan(&n); err != nil {
-		return Result{}, fmt.Errorf("next gid: %w", err)
-	}
-	res := Result{GID: fmt.Sprintf("%s-%d", c.Cfg.Self, n), Row: op.Row, Participants: active}
+	// OLD: before the batch write, Coordinate allocated the transaction ID here.
+	// var n int64
+	// if err := c.Pool.QueryRow(ctx, queryNextGID).Scan(&n); err != nil {
+	//     return Result{}, fmt.Errorf("next gid: %w", err)
+	// }
+	// res := Result{GID: fmt.Sprintf("%s-%d", c.Cfg.Self, n), Row: op.Row, Participants: active}
+
+	// The shared coordinator now allocates the transaction ID for both kinds of write.
+	res := Result{Row: op.Row, Participants: active}
 	for _, id := range config.AllNodes {
 		if _, ok := down[id]; ok {
 			res.Down = append(res.Down, id)
 		}
 	}
+	// Build the single-stop requests here so the shared coordinator can also accept batches.
+	requests := make(map[config.NodeID]PrepareRequest, len(active))
+	for _, id := range active {
+		requests[id] = PrepareRequest{Op: parts[id], Down: down}
+	}
+	return c.coordinate(ctx, res, requests, holdMS)
+}
+
+// for MakeRoute page
+// coordinate logs one decision for the prepared operations on each participant.
+func (c *Coordinator) coordinate(ctx context.Context, res Result, requests map[config.NodeID]PrepareRequest, holdMS int) (Result, error) {
+	active := res.Participants
+	var n int64
+	if err := c.Pool.QueryRow(ctx, queryNextGID).Scan(&n); err != nil {
+		return Result{}, fmt.Errorf("next gid: %w", err)
+	}
+	res.GID = fmt.Sprintf("%s-%d", c.Cfg.Self, n)
 
 	if err := c.logStarted(ctx, res.GID, active); err != nil {
 		return Result{}, fmt.Errorf("log %s: %w", res.GID, err)
@@ -83,7 +104,12 @@ func (c *Coordinator) Coordinate(ctx context.Context, op fragmentation.Op, holdM
 	ctx = context.WithoutCancel(ctx)
 
 	for _, id := range active {
-		req := PrepareRequest{GID: res.GID, Op: parts[id], Down: down}
+		// OLD: request was built here from one stop operation
+		// req := PrepareRequest{GID: res.GID, Op: parts[id], Down: down}
+
+		// Use the caller's request bc we have batches now, which can contain one stop or a route batch
+		req := requests[id]
+		req.GID = res.GID
 		if err := c.prepare(ctx, id, req); err != nil {
 			c.abort(res.GID, active)
 			return Result{}, fmt.Errorf("%w: %s: %s voted NO: %v", ErrAborted, res.GID, id.Name(), err)
@@ -97,6 +123,14 @@ func (c *Coordinator) Coordinate(ctx context.Context, op fragmentation.Op, holdM
 		return Result{}, fmt.Errorf("log decision for %s (outcome unknown): %w", res.GID, err)
 	}
 	res.Decision = DecisionCommit
+	// OLD: every commit was sent in the background
+	// go c.FinishAll(res.GID, active, DecisionCommit)
+
+	// Try central first for a route batch so an immediate refresh can see the new route.
+	// FinishAll still delivers or retries the decision for every participant.
+	if len(requests[config.Central].Ops) > 0 {
+		c.sendDecision(config.Central, res.GID, DecisionCommit)
+	}
 	go c.FinishAll(res.GID, active, DecisionCommit)
 	return res, nil
 }
@@ -136,13 +170,23 @@ func (c *Coordinator) split(
 		if !ok {
 			continue
 		}
-		if id == c.Cfg.Self || ddbms.IsPeerHealthy(ctx, healthClient, c.Cfg.URLs[id]) {
+		// OLD: the health check used to be written inline
+		// if id == c.Cfg.Self || ddbms.IsPeerHealthy(ctx, healthClient, c.Cfg.URLs[id]) {
+
+		// share the same check with MakeRoute
+		if c.isParticipantUp(ctx, id) {
 			active = append(active, id)
 		} else {
 			down[id] = op
 		}
 	}
 	return active, down
+}
+// for MakeRoute
+// isParticipantUp skips the HTTP health check for the local node.
+// The caller checks local readiness separately. Remote nodes must return HTTP 200
+func (c *Coordinator) isParticipantUp(ctx context.Context, id config.NodeID) bool {
+	return id == c.Cfg.Self || ddbms.IsPeerHealthy(ctx, healthClient, c.Cfg.URLs[id])
 }
 
 // checkAvailable rejects writes that can't be run safely with these nodes down.

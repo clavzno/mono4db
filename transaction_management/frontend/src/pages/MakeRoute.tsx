@@ -11,11 +11,8 @@ export const MakeRoute = () => {
     const [isSaving, setIsSaving] = useState(false);
     const [feedback, setFeedback] = useState<{ text: string; isError: boolean } | null>(null);
 
-    const stopLabels = [
-        'Origin',
-        ...Array.from({ length: stopCount - 2 }, (_, index) => `Stop #${index + 2}`),
-        'Destination',
-    ];
+    // instead of showing "origin" and "destination", show the stop #, which does not determine the order
+    const stopLabels = Array.from({ length: stopCount }, (_, index) => `Stop #${index + 1}`);
 
     async function handleSubmit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
@@ -60,7 +57,7 @@ export const MakeRoute = () => {
                 <div className="lg:col-span-2">
                     <h1 className="mb-4 text-2xl font-bold text-rail-blue">Create a New Route</h1>
                     <p className="mb-4">
-                        Set arrival and departure times on the <strong>Edit Route Time</strong> page.
+                        Stop order is determined by the arrival_time or departure_time of the stop. Set them in the <strong>Edit Route Time</strong> page. They can only be set once.
                     </p>
 
                     <form

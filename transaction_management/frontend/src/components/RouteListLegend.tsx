@@ -1,6 +1,8 @@
+import { useState } from 'react';
 import type { Route } from '../api/routes';
 import { groupRouteStops } from '../utils/groupRouteStops';
 import RefreshButton from './RefreshButton';
+import RoutePagination from './RoutePagination';
 
 type Props = {
     routes: Route[];
@@ -9,18 +11,28 @@ type Props = {
     refreshError: string;
 };
 
+const routesPerPage = 10;
+
 export default function RouteListLegend({ routes, onRefresh, isRefreshing, refreshError }: Props) {
+    const [page, setPage] = useState(1);
+    const pageCount = Math.ceil(routes.length / routesPerPage);
+    const currentPage = Math.min(page, Math.max(1, pageCount));
+    const start = (currentPage - 1) * routesPerPage;
+    const visibleRoutes = routes.slice(start, start + routesPerPage);
+
     return (
         <div className="rounded-lg border border-slate-300 bg-white p-4">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-lg font-semibold text-rail-blue">List of Routes</h2>
                 <RefreshButton onRefresh={onRefresh} isRefreshing={isRefreshing} />
             </div>
+            <RoutePagination currentPage={currentPage} pageCount={pageCount} onPageChange={setPage} />
+            <p className="mb-3 text-sm">Showing routes with missing arrival or departure times.</p>
             {refreshError && <p className="mb-3 text-sm text-red-700">{refreshError}</p>}
-            {routes.length === 0 && !isRefreshing && !refreshError && <p className="text-sm">No routes found.</p>}
+            {routes.length === 0 && !isRefreshing && !refreshError && <p className="text-sm">No routes with missing times.</p>}
             <div className="space-y-2">
                 {/** <details> is for collapsible info  */}
-                {routes.map((item) => {
+                {visibleRoutes.map((item) => {
                     const { timedStops, untimedStops } = groupRouteStops(item.stops);
 
                     return (

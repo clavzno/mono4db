@@ -24,7 +24,7 @@ export default function RouteStopVisualization({ stops, highlightedStopId, hasKn
       {/** stops with at least one time go on the route line */}
       {timedStops.length > 0 && (
         <div className="overflow-x-auto">
-          <ol className="flex">
+          <ol className="flex py-2">
             {timedStops.map((stop, index) => {
               const previousStop = timedStops[index - 1];
               const nextStop = timedStops[index + 1];

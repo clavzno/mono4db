@@ -18,6 +18,9 @@ import (
 	"transaction_management/internal/ddbms/fragmentation"
 	"transaction_management/internal/ddbms/twopc"
 	"transaction_management/internal/httpx"
+
+	"cmp" 
+	"slices"
 )
 
 // peerClient is the shared HTTP client used for inter-Node health
@@ -129,6 +132,98 @@ func RouteStopsByStation(ctx context.Context, n Node, stationCode string) (Stops
 		return StopsResponse{}, err
 	}
 	return StopsResponse{Data: rows, ServedBy: targets[0]}, nil
+}
+
+// for RouteInfo and EditRouteTime pages
+// queryLocalRouteStops reads only this node's fragment (even when called by a peer)
+func queryLocalRouteStops(ctx context.Context, n Node) ([]ddbms.Row, error) {
+	if !n.Ready.Load() {
+		return nil, twopc.ErrNotReady
+	}
+	return QueryRouteStops(ctx, n.Pool)
+}
+
+// for RouteInfo and EditRouteTime pages
+func readRouteStops(ctx context.Context, n Node) ([]ddbms.Row, error) {
+	self := n.Cfg.Self
+	if self.IsCentral() {
+		return queryLocalRouteStops(ctx, n)
+	}
+
+	// central node holds all the stops so
+	// a successful read needs no leaf data
+	const path = "/internal/routes"
+	var central []ddbms.Row
+	if err := n.getFromPeer(ctx, config.Central, path, &central); err == nil {
+		return central, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	// for RouteInfo and EditRouteTime pages
+	// a route can span both leaves, will error if either fragment is unavailable
+	local, err := queryLocalRouteStops(ctx, n)
+	if err != nil {
+		return nil, fmt.Errorf("%w: leaf %s: %v", ErrUnavailable, self.Name(), err)
+	}
+
+	sibling := self.OtherLeaf()
+	var remote []ddbms.Row
+	if err := n.getFromPeer(ctx, sibling, path, &remote); err != nil {
+		return nil, fmt.Errorf("%w: leaf %s: %v", ErrUnavailable, sibling.Name(), err)
+	}
+	return append(local, remote...), nil
+}
+
+// for RouteInfo and EditRouteTime pages
+// RouteAllRoutes reads the cluster's stops and groups them into complete routes
+func RouteAllRoutes(ctx context.Context, n Node) (RoutesResponse, error) {
+	rows, err := readRouteStops(ctx, n)
+	if err != nil {
+		return RoutesResponse{}, err
+	}
+
+	// for RouteInfo and EditRouteTime pages
+	// Group only after gathering all fragments so split routes appear once.
+	byRoute := make(map[int64][]ddbms.Row)
+	for _, row := range rows {
+		byRoute[row.RdtID] = append(byRoute[row.RdtID], row)
+	}
+
+	routes := make([]RouteRecord, 0, len(byRoute))
+	for id, stops := range byRoute {
+		slices.SortFunc(stops, compareRouteStops)
+		routes = append(routes, RouteRecord{RdtID: id, Stops: stops})
+	}
+	slices.SortFunc(routes, func(a, b RouteRecord) int {
+		return cmp.Compare(a.RdtID, b.RdtID)
+	})
+	return RoutesResponse{Data: routes}, nil
+}
+
+// for RouteInfo and EditRouteTime pages
+// compareRouteStops puts timed stops first, using departure when arrival is unset.
+// If the times match or both stops have no times, show the lower stop ID first.
+func compareRouteStops(a, b ddbms.Row) int {
+	first, second := a.ArrivalTime, b.ArrivalTime
+	if first == nil {
+		first = a.DepartureTime
+	}
+	if second == nil {
+		second = b.DepartureTime
+	}
+	switch {
+	case first == nil && second != nil:
+		return 1
+	case first != nil && second == nil:
+		return -1
+	case first != nil && second != nil:
+		if order := first.Compare(*second); order != 0 {
+			return order
+		}
+	}
+	return cmp.Compare(a.StopID, b.StopID)
 }
 
 // rowReader gives the 2PC coordinator the current value of a row, using the

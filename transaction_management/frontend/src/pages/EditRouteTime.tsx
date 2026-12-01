@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { fetchRoutes, type Route } from '../api/routes';
 import ConfirmationDialog from '../components/ConfirmationDialog';
 import PrimaryButton from '../components/PrimaryButton';
@@ -7,6 +7,10 @@ import RouteStopVisualization from '../components/RouteStopVisualization';
 
 const formControlClasses = 'w-full min-w-0 rounded-md border border-slate-300 bg-white px-3 py-2 disabled:bg-slate-100';
 
+function hasMissingTimes(route: Route) {
+    return route.stops.some((stop) => stop.arrivalTime === null || stop.departureTime === null);
+}
+
 export const EditRouteTime = () => {
     const [routes, setRoutes] = useState<Route[]>([]);
     const [routeId, setRouteId] = useState('');
@@ -14,7 +18,8 @@ export const EditRouteTime = () => {
     const [error, setError] = useState('');
     const [isRefreshing, setIsRefreshing] = useState(true);
     const [refreshError, setRefreshError] = useState('');
-    const [pendingTimes, setPendingTimes] = useState<{ arrivalTime: string; departureTime: string } | null>(null);
+    const [isSaving, setIsSaving] = useState(false);
+    const [pendingTimes, setPendingTimes] = useState<{ arrivalTime: string | null; departureTime: string | null } | null>(null);
     const dialogRef = useRef<HTMLDialogElement>(null);
 
     useEffect(() => {
@@ -37,24 +42,26 @@ export const EditRouteTime = () => {
         return () => controller.abort();
     }, []);
 
-    const route = routes.find((item) => String(item.rdtId) === routeId);
+    const routesById = useMemo(() => new Map(routes.map((item) => [String(item.rdtId), item])), [routes]);
+    const routesWithMissingTimes = useMemo(() => routes.filter(hasMissingTimes), [routes]);
+    const matchingRoute = routesById.get(routeId.trim());
+    const route = matchingRoute && hasMissingTimes(matchingRoute) ? matchingRoute : undefined;
     const stops = route?.stops ?? [];
     const stopIndex = stops.findIndex((stop) => String(stop.stopId) === stopId);
     const selectedStop = stops[stopIndex];
-    // lock the form if either time has already been set
-    const timesLocked = Boolean(selectedStop?.arrivalTime || selectedStop?.departureTime);
+    // only fields that came back as null can be edited
+    const timesLocked = Boolean(selectedStop?.arrivalTime && selectedStop?.departureTime);
 
     async function refreshRoutes() {
-        if (isRefreshing) return;
+        if (isRefreshing || isSaving) return;
 
         setIsRefreshing(true);
         setRefreshError('');
 
         try {
             const updatedRoutes = await fetchRoutes();
-            // keep the selection if the route and stop still exist
-            const updatedRoute = updatedRoutes.find((item) => String(item.rdtId) === routeId);
-            if (!updatedRoute) setRouteId('');
+            // Keep the typed route ID. Clear the selected stop if it is missing after refresh.
+            const updatedRoute = updatedRoutes.find((item) => String(item.rdtId) === routeId.trim());
             if (!updatedRoute?.stops.some((stop) => String(stop.stopId) === stopId)) setStopId('');
             setRoutes(updatedRoutes);
         } catch (error) {
@@ -67,51 +74,76 @@ export const EditRouteTime = () => {
     function handleSubmit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
 
-        if (!selectedStop || timesLocked || isRefreshing) return;
+        if (!selectedStop || timesLocked || isRefreshing || isSaving) return;
 
         const data = new FormData(event.currentTarget);
-        const arrivalTime = String(data.get('arrival') ?? '');
-        const departureTime = String(data.get('departure') ?? '');
-        // check the departure of the previous stop in the supplied route order
-        const previousDeparture = stops[stopIndex - 1]?.departureTime;
+        const arrival = String(data.get('arrival') ?? '');
+        const departure = String(data.get('departure') ?? '');
 
-        if (!arrivalTime || !departureTime) {
-            setError("Enter both arrival and departure times.");
+        if (!arrival && !departure) {
+            setError('Enter at least one unset time.');
             return;
         }
 
-        if (departureTime < arrivalTime) {
-            setError("Departure cannot be before arrival.");
-            return;
-        }
+        // keep the timetable wall time when sending a timestamp to Go
+        const arrivalTime = selectedStop.arrivalTime ?? (arrival ? `${arrival}:00Z` : null);
+        const departureTime = selectedStop.departureTime ?? (departure ? `${departure}:00Z` : null);
 
-        if (previousDeparture && arrivalTime < previousDeparture) {
-            setError(`Arrival at stop ${stopIndex + 1} cannot be before departure from stop ${stopIndex}.`);
+        if (arrivalTime && departureTime && Date.parse(departureTime) < Date.parse(arrivalTime)) {
+            setError('Departure cannot be before arrival.');
             return;
         }
 
         setError('');
-        // hold both times until the user confirms
+        // hold the proposed times until the user confirms
         setPendingTimes({ arrivalTime, departureTime });
         dialogRef.current?.showModal();
     }
 
-    function saveTimes() {
-        if (!route || !selectedStop || !pendingTimes || timesLocked) return;
+    async function saveTimes() {
+        if (!route || !selectedStop || !pendingTimes || timesLocked || isSaving) return;
 
-        // update the frontend route data after confirmation
-        setRoutes((currentRoutes) =>
-            currentRoutes.map((item) =>
-                item.rdtId === route.rdtId ? {
-                    ...item,
-                    stops: item.stops.map((stop) =>
-                        stop.stopId === selectedStop.stopId ? { ...stop, ...pendingTimes } : stop,
-                    )
-                } : item,
-            )
-        );
-
+        setIsSaving(true);
         dialogRef.current?.close();
+
+        try {
+            const response = await fetch(`/api/stops/${selectedStop.stopId}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    rdt_id: route.rdtId,
+                    station_code: selectedStop.stationCode,
+                    arrival_time: pendingTimes.arrivalTime,
+                    departure_time: pendingTimes.departureTime,
+                }),
+            });
+            if (!response.ok) {
+                setError('Could not save the stop times.');
+                return;
+            }
+
+            const result: { decision: string; data?: { arrival_time: string | null; departure_time: string | null } } = await response.json();
+            if (result.decision !== 'commit' || !result.data) {
+                setError('Could not confirm that the stop times were saved.');
+                return;
+            }
+
+            // update the frontend route using the timestamps accepted by the server
+            const { arrival_time: arrivalTime, departure_time: departureTime } = result.data;
+            setRoutes((currentRoutes) => currentRoutes.map((item) => item.rdtId === route.rdtId
+                ? {
+                    ...item,
+                    stops: item.stops.map((stop) => stop.stopId === selectedStop.stopId
+                        ? { ...stop, arrivalTime, departureTime }
+                        : stop),
+                }
+                : item,
+            ));
+        } catch {
+            setError('Could not confirm that the stop times were saved.');
+        } finally {
+            setIsSaving(false);
+        }
     }
 
     return (
@@ -130,6 +162,9 @@ export const EditRouteTime = () => {
                 )}
 
                 <p className="mb-4">Timestamps <strong>cannot be edited</strong> after setting them.</p>
+                <p className="mb-4">
+                    The order is determined by a stop's arrival and/or departure time. Origin stops allow a null arrival time. Destination stops allow a null departure time.
+                </p>
 
                 {/** we use noValidate here because we have our own handler */}
                 <form
@@ -140,21 +175,24 @@ export const EditRouteTime = () => {
                 >
                     <div className="max-w-xs">
                         <label htmlFor="edit-time-route" className="mb-1 block text-sm font-medium">Route</label>
-                        <select
+                        <input
                             id="edit-time-route"
+                            type="text"
+                            inputMode="numeric"
+                            placeholder="Enter a route ID"
                             value={routeId}
-                            disabled={isRefreshing}
+                            disabled={isRefreshing || isSaving}
                             onChange={(event) => {
                                 setRouteId(event.target.value);
                                 setStopId('');
                             }}
                             className={formControlClasses}
-                        >
-                            <option value="">Select a route</option>
-                            {routes.map((item) => (
-                                <option key={item.rdtId} value={item.rdtId}>{item.rdtId}</option>
-                            ))}
-                        </select>
+                        />
+                        {routeId.trim() && !route && !isRefreshing && (!refreshError || routes.length > 0) && (
+                            <p className={matchingRoute ? 'mt-1 text-sm' : 'mt-1 text-sm text-red-700'}>
+                                {matchingRoute ? 'This route has no missing times.' : 'Route ID not found.'}
+                            </p>
+                        )}
                     </div>
 
                     <div className="max-w-xs">
@@ -163,7 +201,7 @@ export const EditRouteTime = () => {
                             id="edit-time-stop"
                             value={stopId}
                             onChange={(event) => setStopId(event.target.value)}
-                            disabled={!route || isRefreshing}
+                            disabled={!route || isRefreshing || isSaving}
                             className={formControlClasses}
                         >
                             <option value="">Select a stop</option>
@@ -176,28 +214,28 @@ export const EditRouteTime = () => {
                     </div>
 
                     {/** reset both fields when the selected stop or its saved times change */}
-                    <fieldset key={`${stopId}:${selectedStop?.arrivalTime ?? ""}:${selectedStop?.departureTime ?? ""}`} disabled={!selectedStop || timesLocked || isRefreshing} className="grid min-w-0 gap-4 sm:grid-cols-2">
+                    <fieldset key={`${stopId}:${selectedStop?.arrivalTime ?? ""}:${selectedStop?.departureTime ?? ""}`} disabled={!selectedStop || timesLocked || isRefreshing || isSaving} className="grid min-w-0 gap-4 sm:grid-cols-2">
                         <label className="min-w-0">
                             <span className="mb-1 block text-sm font-medium">Arrival</span>
-                            <input name="arrival" type="datetime-local" required defaultValue={selectedStop?.arrivalTime ?? ''} className={formControlClasses} />
+                            <input name="arrival" type="datetime-local" disabled={Boolean(selectedStop?.arrivalTime)} defaultValue={selectedStop?.arrivalTime?.slice(0, 16) ?? ''} className={formControlClasses} />
                         </label>
                         <label className="min-w-0">
                             <span className="mb-1 block text-sm font-medium">Departure</span>
-                            <input name="departure" type="datetime-local" required defaultValue={selectedStop?.departureTime ?? ''} className={formControlClasses} />
+                            <input name="departure" type="datetime-local" disabled={Boolean(selectedStop?.departureTime)} defaultValue={selectedStop?.departureTime?.slice(0, 16) ?? ''} className={formControlClasses} />
                         </label>
                     </fieldset>
 
                     <div className="flex flex-wrap items-center justify-end gap-4">
                         {error && <p className="mr-auto text-sm text-red-700">{error}</p>}
                         {timesLocked && <p className="mr-auto text-sm">This stop already has saved times.</p>}
-                        <PrimaryButton type="submit" disabled={!selectedStop || timesLocked || isRefreshing}>
-                            Save Arrival and Departure Time
+                        <PrimaryButton type="submit" disabled={!selectedStop || timesLocked || isRefreshing || isSaving}>
+                            {isSaving ? 'Saving…' : 'Save Arrival and Departure Time'}
                         </PrimaryButton>
                     </div>
                 </form>
             </div>
 
-            <RouteListLegend routes={routes} onRefresh={refreshRoutes} isRefreshing={isRefreshing} refreshError={refreshError} />
+            <RouteListLegend routes={routesWithMissingTimes} onRefresh={refreshRoutes} isRefreshing={isRefreshing} refreshError={refreshError} />
 
             <ConfirmationDialog
                 dialogRef={dialogRef}

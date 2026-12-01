@@ -229,6 +229,71 @@ func TestReadHandlers(t *testing.T) {
 	})
 }
 
+// for RouteInfo page
+// for EditRouteTime page
+func TestReadRoutes(t *testing.T) {
+	const C, A, B = config.Central, config.LeafA, config.LeafB
+	nodes := newLiveCluster(t)
+	departure := time.Date(2025, 11, 1, 10, 0, 0, 0, time.UTC)
+	timed := ddbms.Row{StopID: 8, RdtID: 5, StationCode: "ZL", DepartureTime: &departure}
+	untimed := ddbms.Row{StopID: 2, RdtID: 5, StationCode: "ASD"}
+	for _, row := range []ddbms.Row{timed, untimed} {
+		insertRow(t, nodes[C].node.Pool, row)
+	}
+	insertRow(t, nodes[A].node.Pool, untimed)
+	insertRow(t, nodes[B].node.Pool, timed)
+
+	want := RoutesResponse{Data: []RouteRecord{{RdtID: 5, Stops: []ddbms.Row{timed, untimed}}}}
+	for _, tc := range []struct {
+		name                     string
+		from                     config.NodeID
+		centralDown, siblingDown bool
+	}{
+		{name: "central reads locally", from: C, siblingDown: true},
+		{name: "leaf reads from central", from: A, siblingDown: true},
+		{name: "leaf merges both fragments", from: A, centralDown: true},
+		{name: "leaf cannot return partial results", from: A, centralDown: true, siblingDown: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			nodes[C].down.Store(tc.centralDown)
+			nodes[B].down.Store(tc.siblingDown)
+			rec := serve(t, nodes[tc.from].api, http.MethodGet, "/api/routes", "")
+			if tc.centralDown && tc.siblingDown {
+				wantError(t, rec, http.StatusServiceUnavailable, "")
+				return
+			}
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d: %s", rec.Code, rec.Body)
+			}
+			var got RoutesResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("routes = %+v, want %+v", got, want)
+			}
+		})
+	}
+
+	t.Run("internal request reads only its own fragment", func(t *testing.T) {
+		nodes[C].down.Store(false)
+		nodes[B].down.Store(false)
+		rec := serve(t, nodes[A].api, http.MethodGet, "/internal/routes", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d: %s", rec.Code, rec.Body)
+		}
+		var got []ddbms.Row
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if want := []ddbms.Row{untimed}; !reflect.DeepEqual(got, want) {
+			t.Errorf("stops = %+v, want %+v", got, want)
+		}
+		nodes[A].node.Ready.Store(false)
+		wantError(t, serve(t, nodes[A].api, http.MethodGet, "/internal/routes", ""), http.StatusServiceUnavailable, "")
+	})
+}
+
 func TestReadsBeforeBootstrap(t *testing.T) {
 	node := newNode(config.LeafA, testutil.NewDB(t), false, nil)
 	mux := apiMux(node, NewCoordinator(node, nil))

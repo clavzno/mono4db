@@ -64,6 +64,7 @@ var (
 // PrepareRequest is the body of POST /internal/2pc/prepare.
 type PrepareRequest struct {
 	GID  string                             `json:"gid"`
+	Ops  []fragmentation.Op                 `json:"ops,omitempty"` // for MakeRoute: the list of stops one db node must insert for a new route (in 1 transaction)
 	Op   fragmentation.Op                   `json:"op"`
 	Down map[config.NodeID]fragmentation.Op `json:"down"`
 }

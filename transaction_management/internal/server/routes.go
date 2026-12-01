@@ -24,6 +24,8 @@ func (s *Server) Routes() http.Handler {
 	// User API / CRUD
 	mux.HandleFunc("GET /api/stops/{stop_id}", crud.HandleGetStop(s.node))
 	mux.HandleFunc("GET /api/stops", crud.HandleGetStops(s.node))
+	mux.HandleFunc("GET /api/routes", crud.HandleGetRoutes(s.node)) // for RouteInfo and EditRouteTime pages
+	mux.HandleFunc("POST /api/routes", crud.HandleCreateRoute(s.coordinator)) // for MakeRoute page
 	mux.HandleFunc("POST /api/stops", crud.HandleCreateStop(s.coordinator))
 	mux.HandleFunc("PUT /api/stops/{stop_id}", crud.HandleUpdateStop(s.coordinator))
 	mux.HandleFunc("DELETE /api/stops/{stop_id}", crud.HandleDeleteStop(s.coordinator))
@@ -36,6 +38,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /internal/health", s.health)
 	mux.HandleFunc("GET /internal/stops/{stop_id}", crud.HandleInternalGetStop(s.node))
 	mux.HandleFunc("GET /internal/stops", crud.HandleInternalGetStops(s.node))
+	mux.HandleFunc("GET /internal/routes", crud.HandleInternalGetRoutes(s.node)) // for RouteInfo and EditRouteTime pages
 	s.participant.Register(mux)
 	mux.HandleFunc("GET /internal/2pc/status/{gid}", recovery.HandleStatus(pool))
 	mux.HandleFunc("GET /internal/log", replication.HandleLog(pool))

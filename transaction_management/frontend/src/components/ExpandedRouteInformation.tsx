@@ -12,10 +12,10 @@ type Props = {
 
 export default function ExpandedRouteInformation({ rdtId, stops, onRefresh, isRefreshing, refreshError }: Props) {
     return (
-        <section className="mt-6 max-w-xl rounded-lg border border-slate-300 bg-white p-4 sm:p-6">
+        <section className="mt-6 min-w-0 max-w-xl rounded-lg border border-slate-300 bg-white p-4 sm:p-6 lg:col-span-3 lg:max-w-none">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-xl font-bold text-rail-blue">ID {rdtId}</h2>
-                <RefreshButton onRefresh={onRefresh} isRefreshing={isRefreshing} />
+                <RefreshButton label="Refresh Route Info" onRefresh={onRefresh} isRefreshing={isRefreshing} />
             </div>
             {refreshError && <p className="mb-3 text-sm text-red-700">{refreshError}</p>}
             <RouteStopVisualization stops={stops} />

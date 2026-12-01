@@ -91,6 +91,20 @@ func HandleGetStops(n Node) http.HandlerFunc {
 	}
 }
 
+// for RouteInfo and EditRouteTime pages
+// HandleGetRoutes calls the router to get the complete route list and returns the routes grouped by rdt_id
+func HandleGetRoutes(n Node) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		response, err := RouteAllRoutes(r.Context(), n)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+
+		httpx.WriteJSON(w, http.StatusOK, response)
+	}
+}
+
 // HandleCreateStop serves POST /api/stops.
 // Decodes and validates StopInput (400 if invalid), calls RouteCreateStop,
 // and returns 201 Created with WriteResponse on success.
@@ -210,6 +224,21 @@ func HandleInternalGetStops(n Node) http.HandlerFunc {
 		}
 
 		rows, err := QueryStopsByStation(r.Context(), n.Pool, stationCode)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+
+		httpx.WriteJSON(w, http.StatusOK, rows)
+	}
+}
+
+// for RouteInfo and EditRouteTime pages
+// HandleInternalGetRoutes reads raw stop rows from the receiving node's db
+// other nodes use it to gather route data and never forwards the req
+func HandleInternalGetRoutes(n Node) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		rows, err := queryLocalRouteStops(r.Context(), n)
 		if err != nil {
 			writeError(w, err)
 			return
