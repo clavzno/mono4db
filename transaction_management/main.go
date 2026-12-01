@@ -8,12 +8,11 @@
 // server and then runs the restart procedure in the background (see package
 // server). The node answers 503 until that finishes.
 //
-// # Running the cluster
+// # Running
 //
 //	uv run scripts/runner.py             start all three nodes
 //	uv run scripts/crash.py crash C      kill a node
 //	uv run scripts/crash.py recover C    bring it back
-//	go run ./cmd/e2e                     run the course test cases
 package main
 
 import (

@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"transaction_management/internal/config"
 	"transaction_management/internal/ddbms/fragmentation"
 	"transaction_management/internal/httpx"
@@ -20,34 +18,34 @@ const pingTimeout = 2 * time.Second
 // The field Name is always one of "C", "A" or "B".
 // The field DB is either "up" or "down".
 // The field Bootstrapped is true once initial fragmentation has completed.
+// The field CaughtUp is true once startup recovery and catch-up have finished.
 type healthResponse struct {
 	Node         config.NodeID `json:"node"`
 	Name         string        `json:"name"`
 	DB           string        `json:"db"`
 	Bootstrapped bool          `json:"bootstrapped"`
+	CaughtUp     bool          `json:"caught_up"`
 }
 
-// health serves GET /internal/health. It responds 200 if the node's database
-// answers a ping within pingTimeout and the node is bootstrapped, and 503
-// otherwise.
-func health(cfg *config.Config, pool *pgxpool.Pool) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		resp := healthResponse{Node: cfg.Self, Name: cfg.Self.Name(), DB: "up"}
-		status := http.StatusOK
+// health serves GET /internal/health. It responds 200 only if the node's
+// database answers a ping within pingTimeout, the node is bootstrapped and it
+// is caught up; otherwise 503.
+func (s *Server) health(w http.ResponseWriter, r *http.Request) {
+	cfg, pool := s.node.Cfg, s.node.Pool
+	resp := healthResponse{Node: cfg.Self, Name: cfg.Self.Name(), DB: "up"}
 
-		ctx, cancel := context.WithTimeout(r.Context(), pingTimeout)
-		defer cancel()
-		if err := pool.Ping(ctx); err != nil {
-			resp.DB = "down"
-			status = http.StatusServiceUnavailable
-		} else {
-			if _, err := fragmentation.RequireBootstrapped(ctx, pool); err != nil {
-				status = http.StatusServiceUnavailable
-			} else {
-				resp.Bootstrapped = true
-			}
-		}
-
-		httpx.WriteJSON(w, status, resp)
+	ctx, cancel := context.WithTimeout(r.Context(), pingTimeout)
+	defer cancel()
+	if err := pool.Ping(ctx); err != nil {
+		resp.DB = "down"
+	} else if _, err := fragmentation.RequireBootstrapped(ctx, pool); err == nil {
+		resp.Bootstrapped = true
+		resp.CaughtUp = s.node.Ready.Load()
 	}
+
+	status := http.StatusOK
+	if !resp.CaughtUp {
+		status = http.StatusServiceUnavailable
+	}
+	httpx.WriteJSON(w, status, resp)
 }
