@@ -17,4 +17,7 @@ const (
 	// queryLogState updates a gid's state and updated_at.
 	// Parameters: $1 = gid, $2 = state.
 	queryLogState = `UPDATE twopc_log SET state = $2, updated_at = now() WHERE gid = $1`
+
+	// queryLogRead reads a gid's state. Parameters: $1 = gid.
+	queryLogRead = `SELECT state FROM twopc_log WHERE gid = $1`
 )
