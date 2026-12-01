@@ -11,6 +11,9 @@ Read [generate_test_cases.md](generate_test_cases.md) first; its rules apply. Th
 - Internal endpoints never forward and answer 503 while not ready.
 - End-to-end writes through `NewCoordinator` for create, update, delete with 201/200/404/409 results.
 
+## Out of Scope
+Not implemented yet, so do not write tests for it: the `trace` object in responses.
+
 ## Shared Rules
 - Write only `*_test.go` files inside the package directory above. Never edit production code, `internal/testutil`, or other packages (other agents are working on them at the same time).
 - Extend existing tests; don't rewrite or duplicate them.

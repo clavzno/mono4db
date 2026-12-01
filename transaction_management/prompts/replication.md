@@ -10,6 +10,9 @@ Read [generate_test_cases.md](generate_test_cases.md) first; its rules apply. Th
 - `ApplyEntry`: upsert insert and update, delete, unknown op; position advances atomically and not on failure; NULL timestamps.
 - `PullFrom`, `CatchUp` (retry, cancel, multiple pages), missing position row. `Run`: pulls late entries, restores `ready`, stops on cancel.
 
+## Out of Scope
+Not implemented yet, so do not write tests for it: Full Resync (`GET /internal/snapshot` and everything that depends on it).
+
 ## Shared Rules
 - Write only `*_test.go` files inside the package directory above. Never edit production code, `internal/testutil`, or other packages (other agents are working on them at the same time).
 - Extend existing tests; don't rewrite or duplicate them.
