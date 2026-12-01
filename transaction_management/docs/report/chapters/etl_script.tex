@@ -17,9 +17,15 @@ The following constraints are considered in the implementation of the ETL pipeli
 \subsection{Pipeline Architecture}
 \label{subsec:etl_architecture}
 
-% figure here
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/etl_stages.png}
+\caption{Stages of the \texttt{dutch\_railway\_etl}.}
+\Description{The Airflow DAG runs an extract task group of five tasks, then a transform task, and a load task, in sequence.}
+\label{fig:etl_stages}
+\end{figure}
 
-The run \texttt{dutch\_railway\_etl} runs three stages in sequence (extract, transform, load). Each task retries twice before failing. Every file the pipeline writes is first written under a temporary \texttt{.part} name and then renamed, so a failed stage never leaves a half-written file in place of a complete one.
+The run \texttt{dutch\_railway\_etl} runs three stages in sequence (Figure~\ref{fig:etl_stages}). Each task retries twice before failing. Every file the pipeline writes is first written under a temporary \texttt{.part} name and then renamed, so a failed stage never leaves a half-written file in place of a complete one.
 
 \subsubsection{Extract}
 \label{subsubsec:extraction}
@@ -33,7 +39,27 @@ The run \texttt{dutch\_railway\_etl} runs three stages in sequence (extract, tra
 
 The transform stage runs one SQL query over the staged file in DuckDB that produces the \texttt{stop} table. The query applies the station code corrections, converts the arrival and departure times to Dutch local time, and writes its result to a Parquet file ordered by \texttt{stop_id}. Table X lists the rules applied to individual columns.
 
-% table here
+\begin{table*}[t]
+    \centering
+    \small
+    \caption{Transformation rules}
+    \Description{Rules applied to individual columns of the stop table during the transform stage.}
+    \label{tab:transformation_rules}
+    \begin{tabular}{>{\raggedright\arraybackslash}p{0.27\textwidth} >{\raggedright\arraybackslash}p{0.68\textwidth}}
+        \toprule
+        \textbf{Column} & \textbf{Rule} \\
+        \midrule
+        \texttt{stop.station\_code} &
+        \texttt{LAND} with the name Venezia Santa Lucia becomes \texttt{VENEZ}, and \texttt{BERHBT} becomes \texttt{BERHBL}. Each code then names exactly one station, and Berlin Hbf has one code. \\
+        \addlinespace
+        \texttt{stop.arrival\_time}, \texttt{stop.departure\_time} &
+        The timestamp is converted to Europe/Amsterdam local time and stored without a time zone. A missing arrival at the origin or a missing departure at the terminus stays \sql{NULL}. \\
+        \addlinespace
+        \texttt{stop.stop\_id}, \texttt{stop.rdt\_id} &
+        Cast to \texttt{BIGINT}. \\
+        \bottomrule
+    \end{tabular}
+\end{table*}
 
 After writing the table, the transform stage checks it before anything is loaded. It verifies that \texttt{stop} has as many rows as the staged file, that stop_id is unique, that no station_code is NULL or empty, and that no merged station code remains.
 
