@@ -98,5 +98,16 @@ The warehouse enforces the following constraints.
 \subsection{Distributed Database Architecture}
 \label{subsec:ddbms-architecture}
 
+- the distributed database management system (DDBMS) is split across 3 nodes, each with their own database and web application loaded in, as seen in figure X. Each node also joins a shared internode network to communicate across webapps and databases
+- The central node C contains the complete dataset, while the database of leaf nodes A and B each contain a balanced split of the full dataset. Each database also has its own volume, meaning nodes can perform independently 
+- The databases of leaf nodes A and B contain subsets of the full dataset, a result of horizontal fragmentation by a row's station_code field. The total number of rows across leaf nodes A and B is equivalent to the number of rows in the complete dataset.
+- in addition, each database also features full central node replication, 2-phase commit, crash recovery, and catch-up replication, and their respective logs. the specific implementation of these featrues is further detailed in sections 3 and 4
+- 
+- the database system follows a multi-master setup for writes, though the central node (C) is used as the designated coordinator for operations and as the replica database for reads
+ 
 
-\end{itemize}
+\subsection{Update Mechanism Overview}
+\label{subsec:ddbms-updates}
+
+\subsection{Recovery Mechanism Overview}
+\label{subsec:ddbms-updates}
