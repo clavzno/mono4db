@@ -28,7 +28,7 @@ from etl import config, dump, extract, load, transform  # noqa: E402
 def cmd_run(args) -> None:
     """Download, clean, and load the window into the central node only"""
 
-    profile = extract.run_extract(args.year, args.date_from, args.date_to, force=args.force)
+    profile = extract.run_extract(args.year, args.date_from, args.date_to, force=args.force, time_from=args.time_from, time_to=args.time_to)
     clean = config.clean_path(args.year, args.date_from, args.date_to)
     t = transform.run_transform(Path(profile["staged"]), clean, profile)
     load.load_central(Path(t["clean"]), t["max_stop_id"], t["max_rdt_id"])
@@ -64,6 +64,8 @@ def main() -> int:
     run.add_argument("--year", type=int, default=config.DEFAULT_YEAR)
     run.add_argument("--date-from", default=config.DEFAULT_DATE_FROM, help="YYYY-MM-DD")
     run.add_argument("--date-to", default=config.DEFAULT_DATE_TO, help="YYYY-MM-DD")
+    run.add_argument("--time-from", default=config.DEFAULT_TIME_FROM, help="HH:MM, local start time (inclusive)")
+    run.add_argument("--time-to", default=config.DEFAULT_TIME_TO, help="HH:MM, local start time (exclusive)")
     run.add_argument("--force", action="store_true", help="re-download even if the cached file is current")
     run.set_defaults(func=cmd_run)
 

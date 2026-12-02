@@ -210,8 +210,13 @@ def _check_window(date_from: str, date_to: str) -> None:
     if date.fromisoformat(date_from) > date.fromisoformat(date_to):  # also rejects malformed dates
         raise ValueError(f"date_from {date_from} is after date_to {date_to}")
 
+def _check_times(time_from: str, time_to: str) -> None:
+    """Validate a start-time window within one day"""
+    if datetime.strptime(time_from, "%H:%M") >= datetime.strptime(time_to, "%H:%M"):
+        raise ValueError(f"time_from {time_from} must be before time_to {time_to}")
 
-def stage_window(csv_gz: Path, dest: Path, date_from: str, date_to: str) -> Path:
+
+def stage_window(csv_gz: Path, dest: Path, date_from: str, date_to: str, time_from: str = config.DEFAULT_TIME_FROM, time_to: str = config.DEFAULT_TIME_TO,) -> Path:
     """Stage the stops of a date window into a Parquet file via DuckDB.
     
     Args:
@@ -227,6 +232,8 @@ def stage_window(csv_gz: Path, dest: Path, date_from: str, date_to: str) -> Path
         ValueError: If the window is invalid.
     """
     _check_window(date_from, date_to)
+    _check_times(time_from, time_to)
+    tz = _sql_str(config.SOURCE_TIMEZONE)
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
     columns = "{" + ", ".join(f"{_sql_str(k)}: {_sql_str(v)}" for k, v in config.SERVICES_COLUMNS.items()) + "}"
@@ -253,6 +260,10 @@ def stage_window(csv_gz: Path, dest: Path, date_from: str, date_to: str) -> Path
                     compression = 'gzip', columns = {columns}
                 )
                 WHERE "Service:Date" BETWEEN DATE {_sql_str(date_from)} AND DATE {_sql_str(date_to)}
+                QUALIFY (min(coalesce("Stop:Departure time", "Stop:Arrival time"))
+                             OVER (PARTITION BY "Service:RDT-ID") AT TIME ZONE {tz})::TIME >= TIME {_sql_str(time_from)}
+                    AND (min(coalesce("Stop:Departure time", "Stop:Arrival time"))
+                             OVER (PARTITION BY "Service:RDT-ID") AT TIME ZONE {tz})::TIME < TIME {_sql_str(time_to)}
             ) TO {_sql_str(part)} (FORMAT parquet, COMPRESSION zstd)
             """
         )
@@ -321,7 +332,7 @@ def profile_staged(parquet: Path, date_from: str, date_to: str) -> dict:
     return {"staged": str(parquet), **summary}
 
 
-def run_extract(year: int, date_from: str, date_to: str, force: bool = False) -> dict:
+def run_extract(year: int, date_from: str, date_to: str, force: bool = False, time_from: str = config.DEFAULT_TIME_FROM, time_to: str = config.DEFAULT_TIME_TO,) -> dict:
     """Execute the complete extract pipeline sequentially in a single process.
 
     Args:
@@ -334,7 +345,8 @@ def run_extract(year: int, date_from: str, date_to: str, force: bool = False) ->
         dict: The profile of the staged window (see `profile_staged`).
     """
     _check_window(date_from, date_to)
+    _check_times(time_from, time_to)
     raw = download(fetch_remote_metadata(config.source_url(year)), config.raw_path(year), force=force)
     validate_header(raw)
-    staged = stage_window(raw, config.staged_path(year, date_from, date_to), date_from, date_to)
+    staged = stage_window(raw, config.staged_path(year, date_from, date_to), date_from, date_to, time_from, time_to)
     return profile_staged(staged, date_from, date_to)
