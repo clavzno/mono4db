@@ -1,0 +1,73 @@
+<mxfile>
+  <diagram name="architecture" id="architecture">
+    <mxGraphModel grid="1" gridSize="10" page="1" pageWidth="1100" pageHeight="700">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="c2" value="internode network (HTTP + JSON)" style="whiteSpace=wrap;html=1;rounded=0;dashed=1;fillColor=none;strokeColor=#666666;verticalAlign=bottom;fontStyle=2;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="40" y="150" width="1020" height="170" />
+        </mxCell>
+        <mxCell id="c3" value="User / UI&lt;br&gt;any node accepts any query" style="whiteSpace=wrap;html=1;ellipse;fillColor=#f5f5f5;strokeColor=#666666;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="450" y="20" width="200" height="60" />
+        </mxCell>
+        <mxCell id="c4" value="site2_net" style="whiteSpace=wrap;html=1;rounded=0;dashed=1;fillColor=none;strokeColor=#666666;verticalAlign=bottom;fontStyle=2;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="60" y="360" width="240" height="170" />
+        </mxCell>
+        <mxCell id="c5" value="&lt;b&gt;Leaf A (site2)&lt;/b&gt;&lt;br&gt;web-child1 :8082" style="whiteSpace=wrap;html=1;rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="80" y="200" width="200" height="70" />
+        </mxCell>
+        <mxCell id="c6" value="db-child-1 :5442&lt;br&gt;&lt;b&gt;R_A&lt;/b&gt;: station_code &amp;lt; s0" style="whiteSpace=wrap;html=1;shape=cylinder3;boundedLbl=1;size=12;fillColor=#d5e8d4;strokeColor=#82b366;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="100" y="390" width="160" height="100" />
+        </mxCell>
+        <mxCell id="c7" value="" style="html=1;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="c3" target="c5">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="c8" value="SQL" style="html=1;labelBackgroundColor=#ffffff;endArrow=classic;startArrow=classic;" parent="1" edge="1" source="c5" target="c6">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="c9" value="site1_net" style="whiteSpace=wrap;html=1;rounded=0;dashed=1;fillColor=none;strokeColor=#666666;verticalAlign=bottom;fontStyle=2;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="430" y="360" width="240" height="170" />
+        </mxCell>
+        <mxCell id="c10" value="&lt;b&gt;Central C (site1)&lt;/b&gt;&lt;br&gt;web-central :8081" style="whiteSpace=wrap;html=1;rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="450" y="200" width="200" height="70" />
+        </mxCell>
+        <mxCell id="c11" value="db-central-node :5441&lt;br&gt;&lt;b&gt;R&lt;/b&gt;: all rows of stop" style="whiteSpace=wrap;html=1;shape=cylinder3;boundedLbl=1;size=12;fillColor=#d5e8d4;strokeColor=#82b366;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="470" y="390" width="160" height="100" />
+        </mxCell>
+        <mxCell id="c12" value="" style="html=1;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="c3" target="c10">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="c13" value="SQL" style="html=1;labelBackgroundColor=#ffffff;endArrow=classic;startArrow=classic;" parent="1" edge="1" source="c10" target="c11">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="c14" value="site3_net" style="whiteSpace=wrap;html=1;rounded=0;dashed=1;fillColor=none;strokeColor=#666666;verticalAlign=bottom;fontStyle=2;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="800" y="360" width="240" height="170" />
+        </mxCell>
+        <mxCell id="c15" value="&lt;b&gt;Leaf B (site3)&lt;/b&gt;&lt;br&gt;web-child2 :8083" style="whiteSpace=wrap;html=1;rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="820" y="200" width="200" height="70" />
+        </mxCell>
+        <mxCell id="c16" value="db-child-2 :5443&lt;br&gt;&lt;b&gt;R_B&lt;/b&gt;: station_code &amp;gt;= s0" style="whiteSpace=wrap;html=1;shape=cylinder3;boundedLbl=1;size=12;fillColor=#d5e8d4;strokeColor=#82b366;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="840" y="390" width="160" height="100" />
+        </mxCell>
+        <mxCell id="c17" value="" style="html=1;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="c3" target="c15">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="c18" value="SQL" style="html=1;labelBackgroundColor=#ffffff;endArrow=classic;startArrow=classic;" parent="1" edge="1" source="c15" target="c16">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="c19" value="2PC, log,&lt;br&gt;snapshot, health,&lt;br&gt;bootstrap" style="html=1;labelBackgroundColor=#ffffff;startArrow=classic;endArrow=classic;" parent="1" edge="1" source="c10" target="c5">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="c20" value="2PC, log,&lt;br&gt;snapshot, health,&lt;br&gt;bootstrap" style="html=1;labelBackgroundColor=#ffffff;startArrow=classic;endArrow=classic;" parent="1" edge="1" source="c10" target="c15">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="c21" value="2PC, health" style="html=1;labelBackgroundColor=#ffffff;startArrow=classic;endArrow=classic;exitX=0.5;exitY=1;entryX=0.5;entryY=1;edgeStyle=orthogonalEdgeStyle;" parent="1" edge="1" source="c5" target="c15">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="c22" value="Every database also holds &lt;b&gt;twopc_log&lt;/b&gt;, &lt;b&gt;replication_log&lt;/b&gt;, &lt;b&gt;replication_position&lt;/b&gt;, &lt;b&gt;ddbms_meta&lt;/b&gt;.&lt;br&gt;Reads: C if up, otherwise the owning leaf or leaves. Writes: 2PC over C and the owning leaf or leaves." style="whiteSpace=wrap;html=1;shape=note;size=14;fillColor=#fff2cc;strokeColor=#d6b656;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="200" y="570" width="700" height="60" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

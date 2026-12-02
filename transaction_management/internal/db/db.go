@@ -1,4 +1,11 @@
 // Package db connects a node to its own PostgreSQL database.
+//
+// Each node has one pool, shared by every package. The pool connects lazily, so a
+// node can start while its database is still down; the health check and the
+// startup procedure retry until it answers.
+//
+// The database must run with max_prepared_transactions > 0, or two-phase commit
+// cannot work. The tables are defined in db/schema.sql.
 package db
 
 import (

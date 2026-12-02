@@ -1,5 +1,14 @@
-// Package httpx holds the HTTP helpers shared by the node's handlers
-// and inter-node clients.
+// Package httpx holds the HTTP helpers shared by the node's handlers and
+// inter-node clients.
+//
+//   - WriteJSON writes a response.
+//   - PostJSON sends a request and treats anything but 200 as an error.
+//   - GetJSON sends a request and returns the status, so callers can tell "not
+//     found" from "unreachable".
+//
+// Every caller passes its own http.Client, which carries the timeout. A call to
+// another node must never be made without one: a peer that doesn't answer in time
+// counts as failed.
 package httpx
 
 import (

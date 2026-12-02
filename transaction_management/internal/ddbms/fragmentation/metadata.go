@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"sync"
+	"sync/atomic"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -18,7 +19,8 @@ var ErrNotBootstrapped = errors.New("node is not bootstrapped")
 
 // metadataCache holds each pool's Metadata once its node is bootstrapped,
 // so that s0 is not read from the database on every request. It maps
-// *pgxpool.Pool to Metadata.
+// *pgxpool.Pool to *atomic.Pointer[Metadata]. ApplyMetadata discards the
+// pointer, so a load that started earlier cannot put stale metadata back.
 var metadataCache sync.Map
 
 // Metadata holds the per-node settings stored in the ddbms_meta table
@@ -125,8 +127,11 @@ func LoadMetadata(ctx context.Context, pool *pgxpool.Pool) (*Metadata, error) {
 // memory until ApplyMetadata changes it. A node that is not bootstrapped is
 // not cached, so it notices a bootstrap that happens after it started.
 func RequireBootstrapped(ctx context.Context, pool *pgxpool.Pool) (*Metadata, error) {
-	if cached, ok := metadataCache.Load(pool); ok {
-		meta := cached.(Metadata) // a copy, so callers can't change the cache
+	// Take the slot before reading the database (see metadataCache).
+	v, _ := metadataCache.LoadOrStore(pool, new(atomic.Pointer[Metadata]))
+	slot := v.(*atomic.Pointer[Metadata])
+	if cached := slot.Load(); cached != nil {
+		meta := *cached // a copy, so callers can't change the cache
 		return &meta, nil
 	}
 
@@ -137,6 +142,7 @@ func RequireBootstrapped(ctx context.Context, pool *pgxpool.Pool) (*Metadata, er
 	if !meta.IsBootstrapped {
 		return nil, ErrNotBootstrapped
 	}
-	metadataCache.Store(pool, *meta)
+	cached := *meta
+	slot.Store(&cached)
 	return meta, nil
 }

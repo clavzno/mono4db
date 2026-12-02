@@ -1,5 +1,18 @@
-// Command transaction_management runs the web app of one DDBMS node. The
-// node it runs is selected by the environment; see config.Load.
+// Command transaction_management runs the web app of one DDBMS node. The same
+// binary runs on all three; the environment selects which node it is (see
+// package config).
+//
+// # Startup
+//
+// main loads the configuration, opens the node's database pool, starts the HTTP
+// server and then runs the restart procedure in the background (see package
+// server). The node answers 503 until that finishes.
+//
+// # Running
+//
+//	uv run scripts/runner.py             start all three nodes
+//	uv run scripts/crash.py crash C      kill a node
+//	uv run scripts/crash.py recover C    bring it back
 package main
 
 import (
@@ -52,13 +65,16 @@ func main() {
 
 	warmMetadataCache(ctx, pool)
 
-	srv := &http.Server{Addr: ":" + cfg.Port, Handler: server.Routes(cfg, pool)}
+	node := server.New(cfg, pool)
+	srv := &http.Server{Addr: ":" + cfg.Port, Handler: node.Routes()}
 	go func() {
 		log.Printf("[%s] node %s listening on :%s", cfg.Self, cfg.Self.Name(), cfg.Port)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatal(err)
 		}
 	}()
+
+	go node.Run(ctx) // recovery and catch-up; the node is 503 until they finish
 
 	<-ctx.Done()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)

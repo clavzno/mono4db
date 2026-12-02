@@ -16,13 +16,11 @@ var (
 	// ErrNotBootstrapped indicates the node has not finished initial fragmentation.
 	ErrNotBootstrapped = fragmentation.ErrNotBootstrapped
 	// ErrUnavailable indicates no reachable peer could serve the request.
-	ErrUnavailable = errors.New("required node is unavailable")
+	ErrUnavailable = fragmentation.ErrUnavailable
 	// ErrNotFound indicates the requested stop_id does not exist in the cluster.
 	ErrNotFound = errors.New("stop not found")
 	// ErrAborted indicates a distributed write transaction was aborted (e.g. lock timeout).
 	ErrAborted = twopc.ErrAborted
-	// ErrNotImplemented indicates a write path awaiting the 2PC coordinator.
-	ErrNotImplemented = twopc.ErrNotImplemented
 )
 
 // StopInput is the JSON body accepted by POST /api/stops and PUT /api/stops/{stop_id}.
@@ -46,6 +44,19 @@ type StopResponse struct {
 type StopsResponse struct {
 	Data     []ddbms.Row   `json:"data"`
 	ServedBy config.NodeID `json:"served_by"`
+}
+
+// for RouteInfo and EditRouteTime pages
+// RouteRecord groups all stops that share an rdt_id
+type RouteRecord struct {
+	RdtID int64       `json:"rdt_id"`
+	Stops []ddbms.Row `json:"stops"`
+}
+
+// for RouteInfo and EditRouteTime pages
+// RoutesResponse is the JSON body of GET /api/routes
+type RoutesResponse struct {
+	Data []RouteRecord `json:"data"`
 }
 
 // WriteResponse is the JSON body of POST, PUT, and DELETE /api/stops endpoints.

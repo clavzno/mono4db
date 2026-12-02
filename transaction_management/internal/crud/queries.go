@@ -20,6 +20,13 @@ const (
 					ORDER BY stop_id
 					`
 
+	// for RouteInfo and EditRouteTime pages
+	// queryRouteStops fetches all stops from the local node, including unset times.
+	queryRouteStops = `
+					SELECT stop_id, rdt_id, arrival_time, departure_time, station_code
+					FROM stop
+					`
+
 	// queryInsertStop inserts a new stop row and returns it via RETURNING.
 	// Parameters: $1 = stop_id, $2 = rdt_id, $3 = arrival_time,
 	// $4 = departure_time, $5 = station_code.
