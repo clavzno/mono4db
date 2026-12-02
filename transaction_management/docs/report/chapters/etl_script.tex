@@ -10,7 +10,7 @@ The following constraints are considered in the implementation of the ETL pipeli
 \begin{enumerate}
     \item Because the uncompressed CSV file is 3.37\,GB and risks exhausting available RAM under full ingestion, we delegate all parsing and transformation to DuckDB \cite{raasveldt2019duckdb}. DuckDB processes the input out-of-core in a streaming pipeline, constrained to a 2\,GB memory limit and 4 execution threads.
     \item Row-by-row \sql{INSERT} statements are slow at this volume. Each inserted row updates every index on the table and is checked against every foreign key. The PostgreSQL documentation recommends loading large tables with \sql{COPY}, creating indexes after the data is in, and dropping foreign key constraints during the load \cite{postgresql2025populating}.
-    \item Only the data from 01-11-2025 to 07-11-2025 is used, rather than the full year. There is a total of 444166 stops within that time window in the database.
+    \item Only the data from November 1 2025, 10:00AM to 10:30AM is used, rather than the full year. There is a total of 1766 stops and 187 services within that time window in the database.
     \item The ETL loads the data onto the central node only. The distribution of the data to the two leaf nodes is done after the ETL by the central node's fragmentation. The ETL has no knowledge on how the data is split.
 \end{enumerate}
 
@@ -32,7 +32,7 @@ The run \texttt{dutch\_railway\_etl} runs three stages in sequence. Each task re
 
 \texttt{fetch\_remote\_metadata} sends an HTTP \texttt{HEAD} request to the source and reads the file size and \texttt{ETag}. \texttt{download} skips the download when a local copy exists whose size and \texttt{ETag} match the values saved in a sidecar file from the previous run. Otherwise it streams the file to disk in 1\,MiB chunks and checks the number of bytes received against the reported size before renaming the file. \texttt{validate\_header} reads only the first line of the compressed file and checks that the column names and their order match the expected 20 columns.
 
-\texttt{stage\_window} then has DuckDB read the CSV with an explicit type for every column instead of letting it guess types, keep only the rows whose Service:Date falls in the 01-11-2025 to 07-11-2025 window, and write the 11 columns to a Zstandard-compressed Parquet file. The session time zone is set to \texttt{Europe/Amsterdam} so that all timestamps are read in Dutch local time. Finally, \texttt{profile\_staged} checks that the staged file is not empty, that every service date falls in the requested window, and that \texttt{Stop:RDT-ID} is unique.
+\texttt{stage\_window} then has DuckDB read the CSV with an explicit type for every column instead of letting it guess types, keep only the rows whose Service:Date falls in the November 1 2025 10:00AM to 10:30AM window, and write the 11 columns to a Zstandard-compressed Parquet file. The session time zone is set to \texttt{Europe/Amsterdam} so that all timestamps are read in Dutch local time. Finally, \texttt{profile\_staged} checks that the staged file is not empty, that every service date falls in the requested window, and that \texttt{Stop:RDT-ID} is unique.
 
 \subsubsection{Transform}
 \label{subsubsec:transformation}
