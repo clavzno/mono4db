@@ -7,6 +7,70 @@ import RouteStopVisualization from '../components/RouteStopVisualization';
 
 const formControlClasses = 'w-full min-w-0 rounded-md border border-slate-300 bg-white px-3 py-2 disabled:bg-slate-100';
 
+// validation for editing arrival and departure times
+function validateRouteSequence(
+    route: Route, 
+    selectedStop: {stopId: number; arrivalTime: string | null ; departureTime: string | null},
+    newArrival: string | null,
+    newDeparture: string | null
+): string | null {
+    
+    const otherStops = route.stops
+        .filter((s) => s.stopId !== selectedStop.stopId)
+        .map((s) => {
+            const anchor = s.arrivalTime ?? s.departureTime;
+            const anchorTime = anchor ? Date.parse(anchor) : null;
+            return { ...s, anchorTime };
+        })
+
+        .filter((s): s is typeof s & { anchorTime: number } => s.anchorTime !== null)
+        .sort((a, b) => a.anchorTime - b.anchorTime);
+
+    const newArrivalTime = newArrival ? Date.parse(newArrival) : null;
+    const newDepartureTime = newDeparture ? Date.parse(newDeparture) : null;
+    const editAnchorTime = newArrivalTime ?? selectedStop.arrivalTime ? Date.parse(newArrival ?? selectedStop.arrivalTime!) : newDepartureTime;
+
+    if(editAnchorTime === null) return null;
+
+    let prevStop: (typeof otherStops)[0] | null = null;
+    let nextStop: (typeof otherStops)[0] | null = null;
+
+    for (const s of otherStops){
+        if (s.anchorTime <= editAnchorTime){
+            prevStop = s;
+        }
+        else {
+            nextStop = s;
+            break;
+        }
+    }
+
+    const gmtOptions: Intl.DateTimeFormatOptions = { 
+        timeZone: 'UTC', 
+        hour: '2-digit', 
+        minute: '2-digit' 
+    };
+
+    if (newArrivalTime && prevStop){
+        const prevLatest = Math.max(
+            Date.parse(prevStop.arrivalTime ?? '0'),
+            Date.parse(prevStop.departureTime ?? '0')
+        );
+        if (newArrivalTime < prevLatest) {
+            return `Arrival cannot be before the previous stop (${prevStop.stationCode}) which ends at ${new Date(prevLatest).toLocaleTimeString([], gmtOptions)}.`;
+        }
+    }
+
+    if (newDepartureTime && nextStop){
+        const nextArrival = Date.parse(nextStop.arrivalTime ?? '0');
+        if(nextArrival > 0 && newDepartureTime > nextArrival){
+            return `Departure cannot be after the next stop (${nextStop.stationCode}) which arrives at ${new Date(nextArrival).toLocaleTimeString([], gmtOptions)}.`;
+        }
+    }
+
+    return null;
+}
+
 function hasMissingTimes(route: Route) {
     return route.stops.some((stop) => stop.arrivalTime === null || stop.departureTime === null);
 }
@@ -74,7 +138,7 @@ export const EditRouteTime = () => {
     function handleSubmit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
 
-        if (!selectedStop || timesLocked || isRefreshing || isSaving) return;
+        if (!route || !selectedStop || timesLocked || isRefreshing || isSaving) return;
 
         const data = new FormData(event.currentTarget);
         const arrival = String(data.get('arrival') ?? '');
@@ -91,6 +155,13 @@ export const EditRouteTime = () => {
 
         if (arrivalTime && departureTime && Date.parse(departureTime) < Date.parse(arrivalTime)) {
             setError('Departure cannot be before arrival.');
+            return;
+        }
+
+        const sequenceError = validateRouteSequence(route, selectedStop, arrivalTime, departureTime);
+
+        if (sequenceError){
+            setError(sequenceError);
             return;
         }
 
