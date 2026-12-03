@@ -142,7 +142,14 @@ its own unique \sql{stop\_id}.
 
 \paragraph{READ}
 \label{para:read}
-Unlike the \texttt{CREATE} and \texttt{UDPATE} operations, the \texttt{READ} operations do not necessitate a 2-phase commit system, since they do not actually change the database.
+The \texttt{READ} operation allows for the web application to read the contents of the database and display them to the user. This includes a paged list of every route in the database, 
+as well as each route's stops and their respective attributes such as arrival and departure time. Unlike the \texttt{CREATE} and \texttt{UDPATE} operations, the \texttt{READ} 
+operations do not necessitate a 2-phase commit system, since they do not actually change the database.
  
 \paragraph{UPDATE}
 \label{para:update}
+The \texttt{UPDATE} operation permits the user to edit the arrival and departure times of routes that are newly created from the 
+\texttt{CREATE} operation. For the sake of data integrity, the arrival and departure times of previously existing routes in the dataset 
+cannot be edited. Additionally, for the same reason, the arrival and departure times of a stop on a newly created route can only be updated once. 
+After all stops in a newly created route are updated to have their arrival and departure times, the route may no longer be edited further. Along with the 
+\texttt{CREATE} operation, this transaction necessitates the concurrency and consistency provided by the 2-phase commit.
