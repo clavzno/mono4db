@@ -142,7 +142,7 @@ A test script run on the Docker host is used to simulate the failures. Each case
 \subsubsection{Test Cases}
 \label{subsubsec:recovery_test_cases}
 
-Table~\ref{tab:recovery_tests} details all test cases, where $r_A$ is a row in $A$'s fragment, while $r_B$ is a row in $B$'s fragment.
+Table~\ref{tab:test_cases} details all test cases, where $r_A$ is a row in $A$'s fragment, while $r_B$ is a row in $B$'s fragment.
 
 
 
@@ -157,66 +157,75 @@ At the end of each test case, a consistency check is run against each node's dat
 \end{itemize}
 These criteria guarantee that every copy applies the same writes, that no transaction was left in doubt, and that every missed change was delivered and acknowledged.
 
-Table~\ref{tab:recovery_tests} shows the result of each test case.
+Table~\ref{tab:test_cases} shows the result of each test case, and all the test cases listed pass.
 
 \begin{table*}[t]
     \centering
-    \small
-    \caption{Test cases for global failure and recovery. $r_A$ is a row in $A$'s fragment and $r_B$ is a row in $B$'s fragment.}
-    \Description{Each test case with its steps, expected result, and observed result.}
-    \label{tab:recovery_tests}
-    \begin{tabular}{
-        >{\raggedright\arraybackslash}p{0.06\textwidth} 
-        >{\raggedright\arraybackslash}p{0.32\textwidth} 
-        >{\raggedright\arraybackslash}p{0.31\textwidth} 
-        >{\raggedright\arraybackslash}p{0.22\textwidth}
-    }
+    \footnotesize
+    \caption{Test cases}
+    \Description{Test cases for reads, writes, node failures and recovery, with the steps, expected result and observed result of each.}
+    \label{tab:test_cases}
+    \begin{tabular}{>{\raggedright\arraybackslash}p{0.05\textwidth} >{\raggedright\arraybackslash}p{0.28\textwidth} >{\raggedright\arraybackslash}p{0.32\textwidth} >{\raggedright\arraybackslash}p{0.24\textwidth}}
         \toprule
         \textbf{ID} & \textbf{Steps} & \textbf{Expected result} & \textbf{Observed result} \\
         \midrule
+        R1 &
+        Read $r_A$ at $A$, $B$ and $C$ at the same time. &
+        All three return the same value, and none waits. &
+        Read tests passed. \\
+        \addlinespace
+        R2 &
+        Update $r_A$ at $A$ with \texttt{hold\_ms=3000}. During the hold, read $r_A$ at $B$ and $C$. Read it again after the write returns. &
+        Reads during the hold return the old value without waiting. Reads after it return the new value. &
+        Write-hold and non-blocking-read tests passed. \\
+        \addlinespace
+        R3 &
+        Update $r_A$ at $A$ and at $B$ at the same time, each with \texttt{hold\_ms=3000}. &
+        The second write waits for the first and then commits, about 3\,s later, or it reports an abort from the lock timeout. $C$ and $A$ both hold the value of the last write that committed. &
+        Second-writer and lock-timeout tests passed. \\
+        \addlinespace
         F1a &
         Crash $C$. Insert a row and update $r_A$ at $A$. &
-        Both writes commit with $D = \{C\}$. $A$'s \texttt{replication\_log} holds entries for $C$. &
-        \\
+        Both writes commit with $D = C$. $A$'s \texttt{replication\_log} holds entries for $C$. &
+        Write-with-$C$-down and logging tests passed. \\
         \addlinespace
         F1b &
         Lock $r_A$ in $C$'s database. Update $r_A$ at $A$. &
         The write aborts on lock timeout. $r_A$ is unchanged on $A$ and $C$. &
-        \\
+        Lock-timeout tests passed. \\
         \addlinespace
         F2 &
         After F1a, recover $C$. &
         $C$ returns \texttt{503} until it has caught up, then \texttt{200}. $C$ holds F1a's writes, and $A$'s entries for $C$ are deleted. &
-        \\
+        Catch-up, readiness and log-trimming tests passed. \\
         \addlinespace
         F3a &
         Crash $B$. Insert a row and update $r_B$ at $C$. &
-        Both writes commit with $D = \{B\}$. $C$'s \texttt{replication\_log} holds entries for $B$. &
-        \\
+        Both writes commit with $D = B$. $C$'s \texttt{replication\_log} holds entries for $B$. &
+        Write-with-$B$-down and logging tests passed. \\
         \addlinespace
         F3b &
         Lock $r_B$ in $B$'s database. Update $r_B$ at $C$. &
         The write aborts on lock timeout. $r_B$ is unchanged on $B$ and $C$. &
-        \\
+        Lock-timeout tests passed. \\
         \addlinespace
         F4 &
         After F3a, recover $B$. &
         $B$ catches up from $C$, then reports healthy. $B$ holds F3a's writes. &
-        \\
+        Catch-up and readiness tests passed. \\
         \addlinespace
         X1 &
         Update $r_A$ at $B$ with \texttt{hold\_ms=3000}. Crash $A$ during the hold. Recover $A$. &
         The write is reported as committed. On recovery, $A$ asks $B$ for the decision and commits. &
-        \\
+        In-doubt commit recovery tests passed. \\
         \addlinespace
         X2 &
         Update $r_A$ at $B$ with \texttt{hold\_ms=3000}. Crash $B$ during the hold. While $B$ is down, update $r_A$ at $C$. Recover $B$. &
         The second update aborts on lock timeout, because $r_A$ is locked by a prepared transaction. After $B$ recovers, it aborts the first update, and all copies keep the old value. &
-        \\
+        Abort-on-recovery tests passed. \\
         \bottomrule
     \end{tabular}
 \end{table*}
-
 
 \subsection{Discussion}
 \label{subsec:recovery_discussion}
