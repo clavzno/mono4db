@@ -127,50 +127,7 @@ A test script run on the Docker host is used to simulate the failures. Each case
 
 Table~\ref{tab:recovery_tests} details all test cases, where $r_A$ is a row in $A$'s fragment, while $r_B$ is a row in $B$'s fragment.
 
-\begin{table*}[t]
-    \centering
-    \small
-    \caption{Test cases for global failure and recovery. $r_A$ is a row in $A$'s fragment and $r_B$ is a row in $B$'s fragment.}
-    \Description{Each test case with its steps and expected result.}
-    \label{tab:recovery_tests}
-    \begin{tabular}{>{\raggedright\arraybackslash}p{0.06\textwidth} >{\raggedright\arraybackslash}p{0.45\textwidth} >{\raggedright\arraybackslash}p{0.40\textwidth}}
-        \toprule
-        \textbf{ID} & \textbf{Steps} & \textbf{Expected result} \\
-        \midrule
-        F1a &
-        Crash $C$. Insert a row and update $r_A$ at $A$. &
-        Both writes commit with $D = \{C\}$. $A$'s \texttt{replication\_log} holds entries for $C$. \\
-        \addlinespace
-        F1b &
-        Lock $r_A$ in $C$'s database. Update $r_A$ at $A$. &
-        The write aborts on lock timeout. $r_A$ is unchanged on $A$ and $C$. \\
-        \addlinespace
-        F2 &
-        After F1a, recover $C$. &
-        $C$ returns \texttt{503} until it has caught up, then \texttt{200}. $C$ holds F1a's writes, and $A$'s entries for $C$ are deleted. \\
-        \addlinespace
-        F3a &
-        Crash $B$. Insert a row and update $r_B$ at $C$. &
-        Both writes commit with $D = \{B\}$. $C$'s \texttt{replication\_log} holds entries for $B$. \\
-        \addlinespace
-        F3b &
-        Lock $r_B$ in $B$'s database. Update $r_B$ at $C$. &
-        The write aborts on lock timeout. $r_B$ is unchanged on $B$ and $C$. \\
-        \addlinespace
-        F4 &
-        After F3a, recover $B$. &
-        $B$ catches up from $C$, then reports healthy. $B$ holds F3a's writes. \\
-        \addlinespace
-        X1 &
-        Update $r_A$ at $B$ with \texttt{hold\_ms=3000}. Crash $A$ during the hold. Recover $A$. &
-        The write is reported as committed. On recovery, $A$ asks $B$ for the decision and commits. \\
-        \addlinespace
-        X2 &
-        Update $r_A$ at $B$ with \texttt{hold\_ms=3000}. Crash $B$ during the hold. While $B$ is down, update $r_A$ at $C$. Recover $B$. &
-        The second update aborts on lock timeout, because $r_A$ is locked by a prepared transaction. After $B$ recovers, it aborts the first update, and all copies keep the old value. \\
-        \bottomrule
-    \end{tabular}
-\end{table*}
+
 
 \subsubsection{Validation and Results}
 \label{subsubsec:recovery_validation}
@@ -183,38 +140,105 @@ At the end of each test case, a consistency check is run against each node's dat
 \end{itemize}
 These criteria guarantee that every copy applies the same writes, that no transaction was left in doubt, and that every missed change was delivered and acknowledged.
 
-Table~\ref{tab:recovery_results} shows the result of each test case.
+Table~\ref{tab:recovery_tests} shows the result of each test case.
 
 \begin{table*}[t]
     \centering
     \small
-    \caption{Results of the global failure and recovery test cases}
-    \Description{For each test case, the expected and observed outcome, whether it passed, and the time taken.}
-    \label{tab:recovery_results}
-    \begin{tabular}{>{\raggedright\arraybackslash}p{0.05\textwidth} >{\raggedright\arraybackslash}p{0.30\textwidth} >{\raggedright\arraybackslash}p{0.30\textwidth} >{\centering\arraybackslash}p{0.09\textwidth} >{\centering\arraybackslash}p{0.10\textwidth}}
+    \caption{Test cases for global failure and recovery. $r_A$ is a row in $A$'s fragment and $r_B$ is a row in $B$'s fragment.}
+    \Description{Each test case with its steps, expected result, and observed result.}
+    \label{tab:recovery_tests}
+    \begin{tabular}{
+        >{\raggedright\arraybackslash}p{0.06\textwidth} 
+        >{\raggedright\arraybackslash}p{0.32\textwidth} 
+        >{\raggedright\arraybackslash}p{0.31\textwidth} 
+        >{\raggedright\arraybackslash}p{0.22\textwidth}
+    }
         \toprule
-        \textbf{ID} & \textbf{Expected} & \textbf{Observed} & \textbf{Result} & \textbf{Time (s)} \\
+        \textbf{ID} & \textbf{Steps} & \textbf{Expected result} & \textbf{Observed result} \\
         \midrule
-        F1a &  &  &  &  \\
+        F1a &
+        Crash $C$. Insert a row and update $r_A$ at $A$. &
+        Both writes commit with $D = \{C\}$. $A$'s \texttt{replication\_log} holds entries for $C$. &
+        \\
         \addlinespace
-        F1b &  &  &  &  \\
+        F1b &
+        Lock $r_A$ in $C$'s database. Update $r_A$ at $A$. &
+        The write aborts on lock timeout. $r_A$ is unchanged on $A$ and $C$. &
+        \\
         \addlinespace
-        F2 &  &  &  &  \\
+        F2 &
+        After F1a, recover $C$. &
+        $C$ returns \texttt{503} until it has caught up, then \texttt{200}. $C$ holds F1a's writes, and $A$'s entries for $C$ are deleted. &
+        \\
         \addlinespace
-        F3a &  &  &  &  \\
+        F3a &
+        Crash $B$. Insert a row and update $r_B$ at $C$. &
+        Both writes commit with $D = \{B\}$. $C$'s \texttt{replication\_log} holds entries for $B$. &
+        \\
         \addlinespace
-        F3b &  &  &  &  \\
+        F3b &
+        Lock $r_B$ in $B$'s database. Update $r_B$ at $C$. &
+        The write aborts on lock timeout. $r_B$ is unchanged on $B$ and $C$. &
+        \\
         \addlinespace
-        F4 &  &  &  &  \\
+        F4 &
+        After F3a, recover $B$. &
+        $B$ catches up from $C$, then reports healthy. $B$ holds F3a's writes. &
+        \\
         \addlinespace
-        X1 &  &  &  &  \\
+        X1 &
+        Update $r_A$ at $B$ with \texttt{hold\_ms=3000}. Crash $A$ during the hold. Recover $A$. &
+        The write is reported as committed. On recovery, $A$ asks $B$ for the decision and commits. &
+        \\
         \addlinespace
-        X2 &  &  &  &  \\
+        X2 &
+        Update $r_A$ at $B$ with \texttt{hold\_ms=3000}. Crash $B$ during the hold. While $B$ is down, update $r_A$ at $C$. Recover $B$. &
+        The second update aborts on lock timeout, because $r_A$ is locked by a prepared transaction. After $B$ recovers, it aborts the first update, and all copies keep the old value. &
+        \\
         \bottomrule
     \end{tabular}
 \end{table*}
+
 
 \subsection{Discussion}
 \label{subsec:recovery_discussion}
 
 All test cases for failure recovery pass, and so the results confirm that the recovery strategy implemented works well and maintains the consistency of the database even after a crash. This was possible as the nodes managed to save all information needed through logs and preparing transactions before commits. These methods helped nodes have the ability to catch up and successfully close all unfinished transactions once they have recovered.
+
+
+for each entry in the coordinator log whose state is not "done":
+    participants = the list recorded in the entry
+    if state is "started":
+        write "abort" into the log
+        decision = ABORT
+    else if state is "abort":
+        decision = ABORT
+    else:  (state is "commit")
+        decision = COMMIT
+    for each participant in participants (in parallel):
+        repeat sending the decision until the participant confirms
+    write "done" into the log
+
+
+for each prepared transaction in this node's database:
+    coordinator = the node named at the start of the transaction identifier
+    if coordinator is this node: skip it (Algorithm 1 handles it)
+    answer = ask the coordinator for the transaction's state
+    if no record exists:             answer = "abort"
+    if answer is "commit":           make the change permanent
+    else if answer is "abort"
+         or "done":                  undo the change
+    else:                            leave it prepared, try again in 5 seconds
+
+
+for each source node that holds copies of my data:
+    repeat:
+        bookmark = last change I applied from this source
+        page = ask the source for changes after bookmark
+        if page is empty: stop for this source
+        for each change in page, in order:
+            in one local transaction:
+                apply the change
+                set bookmark to this change's number
+mark this node as healthy
