@@ -1,13 +1,108 @@
 \section{Global Failure and Recovery}
 \label{sec:global_failure_recovery}
 
+
+
+4.1 Recovery Strategy. 
+
+In the occassion that a node were to crash, it could disrupt its database and its consistency with the other nodes. It could crash in the middle of a transaction and leave the transaction incomplete and unnecessarily hold the locks for the relevant rows, or new transactions could occur while the node was down and render the node outdated. To maintain consistency in the distributed database even when a node experiences a crash, recovery strategies need to be implemented to ensure that the correctness of all the nodes are maintained.
+
+
+
+
+4.1.1 2PC Recovery
+
+*If the coordinator crashes* in the middle of a transaction, it will go through every transaction in its log that is not `done`. Depending on the state of the unfinished transaction in the log, the coordinator will choose to make a decision and contact all the logged participants in the transaction. If a participant was down at the start of the transaction, they are not contacted as they never prepared the transaction. The possible actions that the coordinator will take depends on the logged state of the transaction:
+
++---------+
+| state   | action
+| started | As no decision was made and the coordinator will not have access to the votes of the participants, the coordinator will log `abort` and tell all participants to abort the transaction.
+| abort   | The coordinator will resend and tell the participants again to abort the transaction.
+| commit  | The coordinator will resend and tell the participants again to commit the transaction.
++---------+
+
+Once all the participants respond with an `ACK`, the coordinator logs the transaction as `done`.
+
+------------------>>>> diagram for this algo
+
+*If the participant crashes* in the middle of a transaction, all transactions that the participant voted `YES` on and prepared but did not commit is considered to be in the `in-doubt` state. For each transaction, the participant will trace back the coordinator through the transaction identifier, as the identifier all start with the coordinator's name. The participant will request to receive the decision that the coordinator made, and will act accordingly. It will rollback the changes if the decision was to abort, and commit the changes if the decision was to commit. If there was no decision yet, the participant waits to receive the coordinator's decision. If the coordinator holds no records of the transaction, the participant will abort. On the chance that the participant is unable to reach the coordinator, the participant will keep the transaction prepared and retries periodically.
+
+Additionally, a coordinator crashing in the middle of a transaction also affects the participants in terms of their locks. A participant holds a lock for the relevant row for the transaction until it receives a decision from the coordinator, in the event that the coordinator has crashed, the participant will wait 5 seconds before deciding to remove the lock.
+
+------------------>>>> diagram for this algo
+
+
+
+4.1.2 Catchup
+
+When node is down
+
+Even when a single node is down, the rest of the system continues operation, and it is possible for additional transactions to have been made outside of the unfinished ones covered previously. The node will return `503` until the catchup is complete, to ensure it is funcitoning well and in an up-to-date state.
+
+First, when a node receives a request for a transaction, it will first run a health check on the other nodes participating in the transaction. If there is a down node, it is added to a list and the coordinator proceeds with the transaction but only contacts active participants. Nodes that are recovering will return a `503` upon a health check, and will thus still be considered a down node. Upon recognizing the active nodes, the coordinator will do an availability check. If a node passes the initial health check but goes down before voting, it will be counted as a `NO` vote. The availability check will only fail for two cases: if both the central node and the relevant leaf node are down, and if a row has to move from one leaf fragment to another, such as through an update.
+
+The 2PC protocol is run as usual with only the active participating nodes found during the health check. After that, a participating node will log the changes that the down node had missed. If the down node was `A` or `B`, then `C` will hold the log for them, and if its `C`, then the two leafs will hold logs for their respective rows. The node that will hold the log for the downed node will write to the log before it prepares the transaction. With this, the transaction will be in the log if it was committed, but not if it was aborted. 
+
+In the log for the downed node, rather than keeping the original transaction, the log contains the whole row (or NULL, for a delete) after the change as a row image. This ensures that the downed node will have the same exact copy. Alongside the row image, a sequence number is included to order the transactions made. This helps to give the downed node an idea of the order the transactions were run, and lets it know which transaction it will start with when catching up.
+
+------------------>>>> diagram for this algo
+
+
+When node goes back up
+
+Each node has a `replication_position` table where the sequence number of the last entry it got from its source will be. For the leaf nodes `A` and `B`, the source would be the central node, whereas for the central node the source would be both of the leaf nodes. First, the down node will resolve its `in-doubt` transactions (Section 2PC), then it begins to catchup on transactions that could have possibly occured while the node was down. While the node is catching up, it will return `503` on health checks, and will still be considered as though it is a down node. Any transactions that occur while it's in this state will be logged for it to catch up on.
+
+For each of the down nodes' source, it will use the value in its `replication_position` table to identify the last entry it got from its source, and checks for entries that were made after that. For each transaction it needs to catch up on, the node will apply the included row image in the log and in the same transaction update its `replication_position`. Now, if the node were to go down again, it will still be aware of the transactions handled during the prior catch up. The node repeats this process until the log from all of its sources returns empty, and reports healthy. After that, the node still keeps checking periodically to pick up entries logged by a coordinator that checked its health just as it came back.
+
+Whenever a node pulls from a source, the request informs the source what was the last log entry applied. The source treats this as an acknowledge and deletes the log entries up to and including the latest log entry the node applied. Now, the sources log keeps only the entries that the node has not yet confirmed.
+
+------------------>>>> diagram for this algo
+
+4.1.3 Facilities Summary
+
+(convert to table)
+
+Facility				Purpose 																	Where
+
+Restart Procedure		Restarts the node following the correct procedure (finishing unfinished		internal/server/startup.go : Server.Run
+						transactions in coordinator log -> fixing any in-doubt transactions ->
+						catch up -> report healthy)
+Status Check 			Allows participants to ask the coordinator for the decision.				internal/ddbms/health.go : IsPeerHealthy
+Coordinator Log 		Records each transition where the node was the coordinator, with it's		db/schema.sql : twopc_log
+						`gid`, participants, and state.												internal/ddbms/twopc/coordinator.go : SetState
+In-doubt Resolution		Resolves prepared transactions by asking transaction coordinator for 		internal/ddbms/recovery/indoubt.go : 
+						final decision, retries every 5s if unreachable.							`ResolveInDoubt` to get decision, and 	
+																									`RetryInDoubt` to retry getting coordinator answers
+Coordinator Recovery 	Finishes every log entry that is not `done`, and finishes it using 			internal/ddbms/recovery/coordinator.go
+						logged participants															`LoadPending` to get pending, and 
+																									`RecoverCoordinator` for finishing transactions
+Replication Log 		Stores the row images that a down node missed.								db/schema.sql : replication_log
+																									internal/ddbms/replication/log.go : records the log
+Replication Position 	Stores the sequence number of the last entry the node received from its 	db/schema.sql : replication_position
+						source, allows the node to differentiate which transactions it still 		internal/ddbms/replication/puller.go : ApplyEntry
+						needs to apply for the catchup. 											where the replication_position is updated.
+Puller 					Fetches the missing entries in pages, applies them, and pulls  				internal/ddbms/replication/puller.go : CatchUp,
+						periodically afterwards														PullFrom, Puller.Run
+
+
+
+
+------> add diagrams for algorithm
+
+
+
+
+
+
+
+
+
+The steps undergone during recovery can be seen in the `run` function in `server/startup.go`. This function runs everytime a node's web application starts, whether it's for the first time or if it's after a crash. Upon running, the node will first finish every unfinished transaction it was the coordinator for.
+
+
+
+
 \begin{itemize}
-	\item Recovery Strategy. 
-	\begin{itemize}
-		\item Why is there a need for recovery strategies?
-		\item What happens during a recovery operation? What facilities did you build to support your distributed database during a recovery operation?
-		\item Illustrate with the use of an algorithm (not source code).
-	\end{itemize}
 	\item Method. Explain the methodology you employed to simulate global failure and recovery.
 	\begin{itemize}
 		\item Describe the setup of your experiments.
