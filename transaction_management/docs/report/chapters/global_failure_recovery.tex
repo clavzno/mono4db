@@ -16,14 +16,27 @@ If the coordinator crashes in the middle of a transaction, it will go through ev
 
 Once all the participants respond with an \texttt{ACK}, the coordinator logs the transaction as \texttt{done}.
 
-% TODO: diagram for the coordinator recovery algorithm
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/2pc_coordinator_recovery.png}
+\caption{Coordinator Recovery Algorithm}
+\Description{The algorithm used by the coordinator if it crashes mid-transaction.}
+\label{fig:coordinator_recovery}
+\end{figure}
 
 \paragraph{Participant crash}
 \label{para:participant_recovery}
 
 If a participant crashes in the middle of a transaction, every transaction that the participant voted \texttt{YES} on and prepared but did not commit is considered to be in the \textit{in-doubt} state. For each such transaction, the participant traces back the coordinator through the transaction identifier, as every identifier starts with the coordinator's name. The participant then requests the decision that the coordinator made, and acts accordingly. It rolls back the changes if the decision was to abort, and commits the changes if the decision was to commit. If there was no decision yet, the participant waits to receive the coordinator's decision. If the coordinator holds no record of the transaction, the participant aborts. If the participant is unable to reach the coordinator, it keeps the transaction prepared and retries periodically.
 
-% TODO: diagram for the participant (in-doubt) recovery algorithm
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/2pc_participant_recovery.png}
+\caption{Participant Recovery Algorithm}
+\Description{The algorithm used by the participant if it crashes mid-transaction.}
+\label{fig:participant_recovery}
+\end{figure}
+
 
 \subsubsection{Catch-up Replication}
 \label{subsubsec:catchup}
@@ -39,8 +52,6 @@ The 2PC protocol is run as usual with only the active participating nodes found 
 
 In the log for the down node, rather than keeping the original transaction, the log contains the whole row (or \sql{NULL}, for a delete) after the change as a row image. This ensures that the down node will have the same exact copy. Alongside the row image, a sequence number is included to order the transactions made. This gives the down node an idea of the order the transactions were run, and lets it know which transaction it will start with when catching up.
 
-% TODO: diagram for writing while a node is down
-
 \paragraph{When a node goes back up}
 \label{para:catchup_up}
 
@@ -50,7 +61,13 @@ For each of its sources, the node uses the value in its \texttt{replication\_pos
 
 Whenever a node pulls from a source, the request informs the source of the last log entry applied. The source treats this as an acknowledgement and deletes the log entries up to and including the latest log entry the node applied. The source's log therefore keeps only the entries that the node has not yet confirmed.
 
-% TODO: diagram for the catch-up algorithm
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/catchup_recovery.png}
+\caption{Catchup Recovery Algorithm}
+\Description{The algorithm used by nodes to recover and maintain consistency after a crash.}
+\label{fig:catchup_recovery}
+\end{figure}
 
 \subsubsection{Facilities Summary}
 \label{subsubsec:recovery_facilities}
@@ -205,40 +222,3 @@ Table~\ref{tab:recovery_tests} shows the result of each test case.
 \label{subsec:recovery_discussion}
 
 All test cases for failure recovery pass, and so the results confirm that the recovery strategy implemented works well and maintains the consistency of the database even after a crash. This was possible as the nodes managed to save all information needed through logs and preparing transactions before commits. These methods helped nodes have the ability to catch up and successfully close all unfinished transactions once they have recovered.
-
-
-for each entry in the coordinator log whose state is not "done":
-    participants = the list recorded in the entry
-    if state is "started":
-        write "abort" into the log
-        decision = ABORT
-    else if state is "abort":
-        decision = ABORT
-    else:  (state is "commit")
-        decision = COMMIT
-    for each participant in participants (in parallel):
-        repeat sending the decision until the participant confirms
-    write "done" into the log
-
-
-for each prepared transaction in this node's database:
-    coordinator = the node named at the start of the transaction identifier
-    if coordinator is this node: skip it (Algorithm 1 handles it)
-    answer = ask the coordinator for the transaction's state
-    if no record exists:             answer = "abort"
-    if answer is "commit":           make the change permanent
-    else if answer is "abort"
-         or "done":                  undo the change
-    else:                            leave it prepared, try again in 5 seconds
-
-
-for each source node that holds copies of my data:
-    repeat:
-        bookmark = last change I applied from this source
-        page = ask the source for changes after bookmark
-        if page is empty: stop for this source
-        for each change in page, in order:
-            in one local transaction:
-                apply the change
-                set bookmark to this change's number
-mark this node as healthy
