@@ -1,0 +1,54 @@
+\section{Web Development}
+\label{sec:web_development}
+
+\subsection{Application Structure}
+
+The web application was developed using React and Typescript, with Tailwind CSS for styling and Vite for building the frontend. 
+
+The frontend is located in the \texttt{frontend} directory, whiel the Go backend is under \texttt{internal}. During local development, Vite forwards the API requests to the Go server. When building the Docker image, Vite builds the frontend and the resulting files are embedded into the Go application. So each node serves the interface and the backend individually, without running a separate frontend server.
+
+\subsection{User Workflows}
+
+There are three pages available to the user:
+
+\begin{itemize}
+    \item \textbf{Route Information.} Users can look up the route by its identifier, \texttt{rdt\_id}. They can view how many stops are in a route, the origin, and destination. Clicking on the identifier will show expanded information about the route, including a visualization of the route, each stop, and their corresponding arrival and departure times. Stops without either timestamp are shown separately since their order is still not known.
+    
+    \item \textbf{Make Route.} Users can create a new route with a set list of stops, containing between two and ten stops. A list of routes is available A guide on the right shows the list of station codes that they may input as the stop. All stops created in this route are grouped by a new \texttt{rdt\_id} identifier and each stop has its arrival and departure time set to \texttt{NULL}. The interface displays the new route identifier upon successful creation so users can search for it in the Edit Route Time page.
+    
+    \item \textbf{Edit Route Time.} For an existing route, users can select a stop and set the arrival and/or departure time. The visualization will adjust depending on the time to display the stops in order. A list of routes are available on the right, which shows routes that contain \texttt{NULL} arrival and/or departure timestamps. The form checks that the departure does not precede the arrival and attempts to prevent conflicts with neighboring stops. Users must confirm their changes before saving, and the interface prevents them from editing timestamps that have already been set. An origin may have no arrival time, while a destination may have no departure time.
+\end{itemize}
+
+\subsection{Data Retrieval and Updates}
+
+The frontend communicates with the Go backend through HTTP requests and receives data in JSON format. The relative API paths allow requests to reach the same node that served the web page, regardless of the node the user accesses.
+
+The three pages use the following API endpoints:
+
+\begin{itemize}
+    \item \texttt{GET /api/routes} retrieves the route and stop information used by the Route Information and Edit Route Time page.
+    \item \texttt{POST /api/routes} creates a route from the station codes entered on the Make Route page and returns the new route identifier.
+    \item \texttt{PUT /api/stops/\{stop\_id\}} updates the timestamps of a selected stop on Edit Route Time. 
+\end{itemize}
+
+Route information is retrieved from the backend when the page opens or the user refreshes the list. Searching by \texttt{rdt\_id} and pagination are handled by the frontend, with up to ten routes displayed per page. The Make Route page uses a pre-loaded JSON file containing the station codes. The interface also provides feedback on the status of requests.
+
+\subsection{Integration with the DDBMS}
+
+The Go backend handles database operations and communication between nodes through the packages under \texttt{/internal}. Users can access any of the three web applications without needin to know where a particular step is stored.
+
+Route retrieval, creation, and timestamp updates make use of the distributed database mechanisms discussed in Sections~\ref{sec:ddb_design} and~\ref{sec:concurrency_control}.
+
+\subsection{Verification}
+
+Backend tests cover route retrieval and creation across the distributed database. The web application can also be tested by creating a route, setting its stop times, and retrieving the same route through another node to verify that the changes are reflected across the system.
+
+% However, simulating when a leaf or Central is down during an application failure requires the selected web service to be manually stopped. It must be redeployed to start again. For database failures, only the corresponding PostgreSQL service. A complete node crash simulation would require both the PostgreSQL and web service to be shut down.
+
+\subsection{Deployment}
+
+The application was deployed on Railway using six services: three web applications and three PostgreSQL databases. All three web applications use the same Dockerfile and source repository. The applications communicate with one another over Railway's private network, while each web application has its own public URL for users to access.
+
+The existing database schema was initialized on all three PostgreSQL services, and prepared transactions were enabled to support 2PC. The ETL pipeline was then run locally through an SSH tunnel to populate the Central database on Railway. Initial fragmentation was triggered through the Central web application's \texttt{/admin/bootstrap} endpoint using another SSH tunnel. This replicated the initialization procedure normally performed by the local \texttt{runner.py} script.
+
+After initialization, Central contained 1,766 stop records, while Leaf A and Leaf B contained 882 and 884 records, respectively. The health endpoints of all three web applications were verified before distributing their links to the group members.
