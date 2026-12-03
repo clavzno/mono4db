@@ -21,8 +21,10 @@
 
 \end{itemize}
 
-
+When a transaction is made 
 \subsection{2-Phase Commit System}
+
+
 \label{subsec:ddbms-architecture}
 
 Concurrency
@@ -38,14 +40,22 @@ local transactions
 2-phase commit
 - ensures atomicity across nodes using 2pc, the node that recieves the request is the coordinator but is not necessarily a participant
 
+participant stuff
+| Write $q$                                                         | $\text{frag}(q)$ | $P(q)$        |
+| ----------------------------------------------------------------- | ---------------- | ------------- |
+| Affects only rows in $R_A$                                        | $\{A\}$          | $\{C, A\}$    |
+| Affects only rows in $R_B$                                        | $\{B\}$          | $\{C, B\}$    |
+| Affects rows in both fragments, or moves a row between fragments  | $\{A, B\}$       | $\{C, A, B\}$ |
+
+
 algo (taken from documentaiton)
-1. Complete the operation: a new stop_id for an insert, or the current row for an update or delete.
+1. Complete the operation: a new stop\_id for an insert, or the current row for an update or delete.
 2. Determine the participants for that Txn.
 3. Health-check them. Down nodes are left out and later catch up. The write is
 refused if some row would have no copy among the rest, or if C is down and the row would move between leaves.
 4. Log "started" with the active participants.
 5. Phase 1: PREPARE them one at a time in the order C, A, B. The first NO aborts. The fixed order prevents distributed deadlock.
-6. Wait hold_ms, if given.
+6. Wait hold\_ms if given
 7. Log "commit". This is the decision: the transaction will now commit.
 8. Reply to the user, and send COMMIT in the background until every participant acknowledges, then log "done".
 
@@ -54,9 +64,14 @@ refused if some row would have no copy among the rest, or if C is down and the r
 - each write is committed on its own not inside  adata transaction
 - a participant that says yes holds locks until decision is returned
 - if coordinator goes down, rows stay locked til it returns
-- 4 states: started, commit, abort, done
+- at the start of a transaction, they are given a global ID
+- 4 states:
+	- started: transactions and participants exist but nothing has been executed yet
+	- commit: decision has been made to commit, point of no returned
+	- abort: decision has been made to abort
+	- done: every participant has akcnowledged the decision
 - again, coordinator node runs operation atomically on all participants
-- allocates stop_id, cehcks avail nodes, await states from participants, then makes decisions that retry until ACK, logged after
+- allocates stop\_id, cehcks avail nodes, await states from participants, then makes decisions that retry until ACK, logged after
 - again, participant nodes only say yes if they succeed in executing PREPARE TRANSACTION
 - routes are created to centralize 2PC operations across nodes for easier web application development
 

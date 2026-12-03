@@ -129,3 +129,20 @@ As for the implementation of the global failure recovery system, the DDBMS utili
 
 
 Both mechanisms are explained further in-depth in the following sections.
+
+\subsection{DDBMS Operations}
+The distributed database management system supports three primary types of transactions on the \sql{stop} table, being the \texttt{CREATE, READ, and UPDATE} transactions. 
+
+\paragraph{CREATE}
+\label{para:create}
+The \texttt{CREATE} operation permits the creation of a 
+new route in the database, denoted by a new \sql{rdt\_id}. Creating a new route also requires the user to 
+assign anywhere from 2 to 10 stops to the route, where each stop added also creates a respective row in \sql{stop} with 
+its own unique \sql{stop\_id}. 
+
+\paragraph{READ}
+\label{para:read}
+Unlike the \texttt{CREATE} and \texttt{UDPATE} operations, the \texttt{READ} operations do not necessitate a 2-phase commit system, since they do not actually change the database.
+ 
+\paragraph{UPDATE}
+\label{para:update}
