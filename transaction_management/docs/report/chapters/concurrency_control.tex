@@ -1,82 +1,79 @@
 \section{Concurrency Control and Consistency}
 \label{sec:concurrency_control}
 
-\begin{itemize}
-	\item How do you maintain global concurrency control through your web application and update strategy? 
-	\item Update Strategy. Referencing Exercise 5 Distributed Databases,
-	\begin{itemize}
-		\item Describe your update strategy to maintain database consistency such that updates in either Node 2 or Node 3 are replicated in the central node, and any updates in the central node are replicated in either Node 2 or Node 3? Is it a master-slave or a multi-master setup, or some other setup? Justify
-		\item Illustrate with the use of an algorithm (not source code). Which isolation level (read uncommitted, read committed, read repeatable and serializable) is most appropriate for your web application to support the highest volume of concurrent transactions while leaving the database in a consistent state? Justify your decision based on your experiments.
-		\item How is data transparency supported by your data replication and update strategy?
-	\end{itemize}
-	\item Method. Explain the methodology you employed to simulate global concurrency control.
-	\begin{itemize}
-		\item Describe the setup of your experiments
-		\item Show the concurrent transactions used to simulate the experiment / test cases.
-		\item How did you validate that the concurrency control, replication and update strategies such that these will leave the database in a consistent state?
-		\item Show your test results and give your analysis.
-		\item Use tables and diagrams accordingly to present your setup, test cases, test data, and test results.
-	\end{itemize}
-	\item Discussion. Discuss key insights from your replication and update strategies and analysis of results must be supported by citing relevant literature, i.e., how do your results confirm those reported in prior works?
+In the event of a \texttt{CREATE} or \texttt{UPDATE} transaction being made, the database undergoes changes such as the insertion or updating of rows. It is imprortant that 
+these changes are reflected to all users when the site performs its \texttt{READ} operations. As previously mentioned, in order to 
+facilitate transactions in a manner that maintains consistency, the DDBMS uses a 2-phase commit system.
 
-\end{itemize}
+\subsection{2-Phase Commit System Design}
+\label{subsec:2pc-system}
 
-When a transaction is made 
-\subsection{2-Phase Commit System}
+When a write transaction is made, it is first treated as a local transaction through a defined \text{localTx} struct, meaning it is only applied 
+to a single node's database and has greater control over the 2-phase commit commands beyond \texttt{COMMIT} and \texttt{ROLLBACK}. For a write query, 
+every copy of every affected row must be written, otherwise replicas would diverge. Table~\ref{tab:frag-writes} lists possible write scenarios and which nodes 
+they would affect. It is important to note that the node that recieves the write transaction request is deemed the coordinator, but the coordinator does not 
+necessarily have to a be a participant in the transaction. For example, if a write that would affect a row in nodes \texttt{A} and \texttt{C} is made to node \texttt{B}, then node 
+\texttt{B} is the coordinator, yet not a participant. Additionally, every node also keeps a coordinator log that tracks any of the 4 states that the transaction may be in, which are as follows: 
+
+\begin{enumerate}[label=\textbf{\arabic*.}, itemsep=2pt, leftmargin=*]
+  \item \texttt{started}: transactions and participants exist but nothing has been executed yet
+  \item \texttt{commit}: decision has been made to commit
+  \item \texttt{aborted}: decision has been made to abort
+  \item \texttt{done}: every participant node has akcnowledged the decision
+\end{enumerate}
+
+Every local transaction on every node is run with the isolation level \texttt{READ COMMITTED}. Since PostgreSQL is used, \texttt{READ UNCOMMITTED} does not exist, but dirty reads are still not permitted as a row changed by a prepared yet 
+uncommitted transaction is still invisible to other transactions until \texttt{COMMIT PREPARE} executes and is acknowledged. This also results in fewer transactions resulting in an abortion, as using 
+\texttt{REPEATABLE READ} or \texttt{SERIALIZABLE} as the isolation level may result in serialization failure, which would cause a participant node to respond with NO. Since \texttt{READ COMMITTED} waits for the row 
+lock to drop and reads the latest commit before continuing, this isolation levels strikes a balance between safe, ACID-compliant transactions and efficiency.
+
+\begin{table}[htbp]
+\centering
+\scriptsize
+\caption{Fragment computation for write queries.}
+\label{tab:frag-writes}
+\Description{Mapping of write queries to the fragments they affect and the data items they produce.}
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\columnwidth}{>{\raggedright\arraybackslash}p{3.4cm} >{\centering\arraybackslash}X >{\centering\arraybackslash}X}
+\toprule
+\textbf{Write $q$} & \textbf{$\text{frag}(q)$} & \textbf{$P(q)$} \\
+\midrule
+Affects only rows in $R_A$ & $\{A\}$ & $\{C, A\}$ \\
+\addlinespace[4pt]
+Affects only rows in $R_B$ & $\{B\}$ & $\{C, B\}$ \\
+\addlinespace[4pt]
+Affects rows in both fragments, or moves a row between fragments & $\{A, B\}$ & $\{C, A, B\}$ \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{2-Phase Commit System Algorithm}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/2pc.drawio.png}
+\caption{Stages of the 2-Phase Commit.}
+\Description{The stages of the 2-PC system}
+\label{fig:2pc}
+\end{figure}
+
+Figure~\ref{fig:2pc} depicts the succeeding steps of the algorithm used to implement the 2-phase commit system, with a more in-depth explanation below.
 
 
-\label{subsec:ddbms-architecture}
+\begin{enumerate}[label=\textbf{Step \arabic*.}, itemsep=2pt, leftmargin=*]
+  \item At the start of each transaction, the coordinator node $N$ generates a \texttt{gid}, a global identifier for the transaction.
+  \item $N$ checks the health of all participant nodes and leaves out nodes that are down, as they can catch up later during recovery via replication. The write is refused if some row would have no copy among the rest, or if C is down and the row would move between leaves.
+  \item $N$ logs the \texttt{gid} as \texttt{started} with the active participant nodes.
+  \item For phase 1, each active participant node is sent a \texttt{PREPARE} request from $N$ containing the \texttt{gid} and the write in the order of C, A, and B. \texttt{PREPARE TRANSACTION} allows for the write to remain durable locally while both maintaining the row lock and remaining uncommitted.
+  \item If at any time a node reports that it is not ready to perform a write or cannot acquire its row lock and responds with NO, the transaction is immediately aborted. The use of a fixed order prevents deadlocks.
+  \item If a transaction is aborted, $N$ logs \texttt{gid} as \texttt{aborted} and every participant that responded with YES rollbacks the query locally, then sends an \texttt{ACK}. After it recieves \texttt{ACK} from all participants, \texttt{gid} is logged as \texttt{done}, failure is reported to the user, followed by termination.
+  \item Otherwise, if every participant node responds with YES, then \texttt{gid} is logged as \texttt{commit}, meaning the transaction can push through across all participants.
+  \item For phase 2, each active participant node is sent a \texttt{COMMIT} request from $N$ containing \texttt{gid} and runs \text{COMMIT PREPARED}, which releases locks and makes changes visible. After every particpant node sends \texttt{ACK}, $N$ logs \texttt{gid} as \texttt{done}.
+\end{enumerate}
 
-Concurrency
-local transactions
-- uses 2-phase commits and local transactions
-- every transaction runs at read committed so readers never vlock and a second writer waits rather than fails
-- writes open a local transac and a db connection (begin) and applies the data chnges in its db
-- ends with either prepare transaction or rollback abandonment but it releases the connection
-- prepared transacs keep row locks until reoslved
-- PREPARE TRANSACTIOn releases connection but prepared tx still persists within the node
-- transaction commits or rollbacks are both idempotent to keep retries safe
-
-2-phase commit
-- ensures atomicity across nodes using 2pc, the node that recieves the request is the coordinator but is not necessarily a participant
-
-participant stuff
-| Write $q$                                                         | $\text{frag}(q)$ | $P(q)$        |
-| ----------------------------------------------------------------- | ---------------- | ------------- |
-| Affects only rows in $R_A$                                        | $\{A\}$          | $\{C, A\}$    |
-| Affects only rows in $R_B$                                        | $\{B\}$          | $\{C, B\}$    |
-| Affects rows in both fragments, or moves a row between fragments  | $\{A, B\}$       | $\{C, A, B\}$ |
-
-
-algo (taken from documentaiton)
-1. Complete the operation: a new stop\_id for an insert, or the current row for an update or delete.
-2. Determine the participants for that Txn.
-3. Health-check them. Down nodes are left out and later catch up. The write is
-refused if some row would have no copy among the rest, or if C is down and the row would move between leaves.
-4. Log "started" with the active participants.
-5. Phase 1: PREPARE them one at a time in the order C, A, B. The first NO aborts. The fixed order prevents distributed deadlock.
-6. Wait hold\_ms if given
-7. Log "commit". This is the decision: the transaction will now commit.
-8. Reply to the user, and send COMMIT in the background until every participant acknowledges, then log "done".
-
-- any no causes an immediate abortion, down nodes arent sked abt participation
-- if all say yes then transaction commits
-- each write is committed on its own not inside  adata transaction
-- a participant that says yes holds locks until decision is returned
-- if coordinator goes down, rows stay locked til it returns
-- at the start of a transaction, they are given a global ID
-- 4 states:
-	- started: transactions and participants exist but nothing has been executed yet
-	- commit: decision has been made to commit, point of no returned
-	- abort: decision has been made to abort
-	- done: every participant has akcnowledged the decision
-- again, coordinator node runs operation atomically on all participants
-- allocates stop\_id, cehcks avail nodes, await states from participants, then makes decisions that retry until ACK, logged after
-- again, participant nodes only say yes if they succeed in executing PREPARE TRANSACTION
-- routes are created to centralize 2PC operations across nodes for easier web application development
-
-\subsection{Data Replication Strategy}
+After a sucessful write operation through the 2-phase commit system, the data is succesfully replicated across all participant nodes, ensuring concurrency.
 
 \subsection{Methodology}
+tests
+
 \label{subsec:ddbms-architecture}
 
