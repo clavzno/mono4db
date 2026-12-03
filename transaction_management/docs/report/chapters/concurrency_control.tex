@@ -67,13 +67,14 @@ Figure~\ref{fig:2pc} depicts the succeeding steps of the algorithm used to imple
   \item If at any time a node reports that it is not ready to perform a write or cannot acquire its row lock and responds with NO, the transaction is immediately aborted. The use of a fixed order prevents deadlocks.
   \item If a transaction is aborted, $N$ logs \texttt{gid} as \texttt{aborted} and every participant that responded with YES rollbacks the query locally, then sends an \texttt{ACK}. After it recieves \texttt{ACK} from all participants, \texttt{gid} is logged as \texttt{done}, failure is reported to the user, followed by termination.
   \item Otherwise, if every participant node responds with YES, then \texttt{gid} is logged as \texttt{commit}, meaning the transaction can push through across all participants.
-  \item For phase 2, each active participant node is sent a \texttt{COMMIT} request from $N$ containing \texttt{gid} and runs \text{COMMIT PREPARED}, which releases locks and makes changes visible. After every particpant node sends \texttt{ACK}, $N$ logs \texttt{gid} as \texttt{done}.
+  \item For phase 2, each active participant node is sent a \texttt{COMMIT} request from $N$ containing \texttt{gid} and runs \texttt{COMMIT PREPARED}, which releases locks and makes changes visible. After every particpant node sends \texttt{ACK}, $N$ logs \texttt{gid} as \texttt{done}.
 \end{enumerate}
 
-After a sucessful write operation through the 2-phase commit system, the data is succesfully replicated across all participant nodes, ensuring concurrency.
+After a sucessful write operation through the 2-phase commit system, the data is succesfully replicated across all participant nodes, ensuring concurrency. With regards to data transpraency, users send every query to any node through the same API and never name a fragment or replica. Additionally, the replication 
+across all nodes ensures that the use of nodes and fragmentation is succesfully abstracted from the user.
 
 \subsection{Methodology}
-tests
+In order to ensure that 
 
 \label{subsec:ddbms-architecture}
 
