@@ -25,5 +25,43 @@
 \subsection{2-Phase Commit System}
 \label{subsec:ddbms-architecture}
 
+Concurrency
+local transactions
+- uses 2-phase commits and local transactions
+- every transaction runs at read committed so readers never vlock and a second writer waits rather than fails
+- writes open a local transac and a db connection (begin) and applies the data chnges in its db
+- ends with either prepare transaction or rollback abandonment but it releases the connection
+- prepared transacs keep row locks until reoslved
+- PREPARE TRANSACTIOn releases connection but prepared tx still persists within the node
+- transaction commits or rollbacks are both idempotent to keep retries safe
+
+2-phase commit
+- ensures atomicity across nodes using 2pc, the node that recieves the request is the coordinator but is not necessarily a participant
+
+algo (taken from documentaiton)
+1. Complete the operation: a new stop_id for an insert, or the current row for an update or delete.
+2. Determine the participants for that Txn.
+3. Health-check them. Down nodes are left out and later catch up. The write is
+refused if some row would have no copy among the rest, or if C is down and the row would move between leaves.
+4. Log "started" with the active participants.
+5. Phase 1: PREPARE them one at a time in the order C, A, B. The first NO aborts. The fixed order prevents distributed deadlock.
+6. Wait hold_ms, if given.
+7. Log "commit". This is the decision: the transaction will now commit.
+8. Reply to the user, and send COMMIT in the background until every participant acknowledges, then log "done".
+
+- any no causes an immediate abortion, down nodes arent sked abt participation
+- if all say yes then transaction commits
+- each write is committed on its own not inside  adata transaction
+- a participant that says yes holds locks until decision is returned
+- if coordinator goes down, rows stay locked til it returns
+- 4 states: started, commit, abort, done
+- again, coordinator node runs operation atomically on all participants
+- allocates stop_id, cehcks avail nodes, await states from participants, then makes decisions that retry until ACK, logged after
+- again, participant nodes only say yes if they succeed in executing PREPARE TRANSACTION
+- routes are created to centralize 2PC operations across nodes for easier web application development
+
+\subsection{Data Replication Strategy}
+
 \subsection{Methodology}
 \label{subsec:ddbms-architecture}
+
