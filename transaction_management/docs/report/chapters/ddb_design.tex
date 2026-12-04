@@ -9,3 +9,147 @@
 	\item Cite related literature to support your design decisions.
 	\item Creatively use supporting diagrams to increase the clarity of your discussion.
 \end{itemize}
+
+\subsection{Extract-Transform-Load (ETL) Script}
+\label{subsec:ETL-script}
+
+The ETL pipeline takes the raw 2025 file from its source, converts it into the tables of the warehouse, and loads them into PostgreSQL 17. It is implemented in Python.
+
+\subsubsection{Design Constraints}
+\label{subsecsec:etl_constraints}
+
+The following constraints are considered in the implementation of the ETL pipeline:
+\begin{enumerate}
+    \item Because the uncompressed CSV file is 3.37\,GB and risks exhausting available RAM under full ingestion, we delegate all parsing and transformation to DuckDB \cite{raasveldt2019duckdb}. DuckDB processes the input out-of-core in a streaming pipeline, constrained to a 2\,GB memory limit and 4 execution threads.
+    \item Row-by-row \sql{INSERT} statements are slow at this volume. Each inserted row updates every index on the table and is checked against every foreign key. The PostgreSQL documentation recommends loading large tables with \sql{COPY}, creating indexes after the data is in, and dropping foreign key constraints during the load \cite{postgresql2025populating}.
+    \item Only the data from November 1 2025, 10:00AM to 10:30AM is used, rather than the full year. There is a total of 1766 stops and 187 services within that time window in the database.
+    \item The ETL loads the data onto the central node only. The distribution of the data to the two leaf nodes is done after the ETL by the central node's fragmentation. The ETL has no knowledge on how the data is split.
+\end{enumerate}
+
+\subsubsection{Pipeline Architecture}
+\label{subsecsec:etl_architecture}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/etl_stages.png}
+\caption{Stages of the \texttt{dutch\_railway\_etl}.}
+\Description{The Airflow DAG runs an extract task group of five tasks, then a transform task, and a load task, in sequence.}
+\label{fig:etl_stages}
+\end{figure}
+
+The run \texttt{dutch\_railway\_etl} runs three stages in sequence. Each task retries twice before failing. Every file the pipeline writes is first written under a temporary \texttt{.part} name and then renamed, so a failed stage never leaves a half-written file in place of a complete one.
+
+\paragraph{Extract}
+\label{para:extraction}
+
+\texttt{fetch\_remote\_metadata} sends an HTTP \texttt{HEAD} request to the source and reads the file size and \texttt{ETag}. \texttt{download} skips the download when a local copy exists whose size and \texttt{ETag} match the values saved in a sidecar file from the previous run. Otherwise it streams the file to disk in 1\,MiB chunks and checks the number of bytes received against the reported size before renaming the file. \texttt{validate\_header} reads only the first line of the compressed file and checks that the column names and their order match the expected 20 columns.
+
+\texttt{stage\_window} then has DuckDB read the CSV with an explicit type for every column instead of letting it guess types, keep only the rows whose Service:Date falls in the November 1 2025 10:00AM to 10:30AM window, and write the 11 columns to a Zstandard-compressed Parquet file. The session time zone is set to \texttt{Europe/Amsterdam} so that all timestamps are read in Dutch local time. Finally, \texttt{profile\_staged} checks that the staged file is not empty, that every service date falls in the requested window, and that \texttt{Stop:RDT-ID} is unique.
+
+\paragraph{Transform}
+\label{para:transformation}
+
+The transform stage runs one SQL query over the staged file in DuckDB that produces the \texttt{stop} table. The query applies the station code corrections, converts the arrival and departure times to Dutch local time, and writes its result to a Parquet file ordered by \texttt{stop\_id}. Table~\ref{tab:transformation_rules} lists the rules applied to individual columns.
+
+\begin{table*}[t]
+    \centering
+    \small
+    \caption{Transformation rules}
+    \Description{Rules applied to individual columns of the stop table during the transform stage.}
+    \label{tab:transformation_rules}
+    \begin{tabular}{>{\raggedright\arraybackslash}p{0.27\textwidth} >{\raggedright\arraybackslash}p{0.68\textwidth}}
+        \toprule
+        \textbf{Column} & \textbf{Rule} \\
+        \midrule
+        \texttt{stop.station\_code} &
+        \texttt{LAND} with the name Venezia Santa Lucia becomes \texttt{VENEZ}, and \texttt{BERHBT} becomes \texttt{BERHBL}. Each code then names exactly one station, and Berlin Hbf has one code. \\
+        \addlinespace
+        \texttt{stop.arrival\_time}, \texttt{stop.departure\_time} &
+        The timestamp is converted to Europe/Amsterdam local time and stored without a time zone. A missing arrival at the origin or a missing departure at the terminus stays \sql{NULL}. \\
+        \addlinespace
+        \texttt{stop.stop\_id}, \texttt{stop.rdt\_id} &
+        Cast to \texttt{BIGINT}. \\
+        \bottomrule
+    \end{tabular}
+\end{table*}
+
+After writing the table, the transform stage checks it before anything is loaded. It verifies that \texttt{stop} has as many rows as the staged file, that stop\_id is unique, that no station\_code is NULL or empty, and that no merged station code remains.
+
+\paragraph{Load}
+\label{para:loading}
+
+The load stage puts the transformed table into the central node of the PostgreSQL cluster. It runs as a single transaction, so a run that fails leaves no partly loaded table behind.
+
+The loader creates the tables from \texttt{schema.sql}, truncates \texttt{stop}, and copies the rows into PostgreSQL with \sql{COPY}. Since \texttt{stop} has no indexes or foreign keys besides its primary key, nothing needs to be dropped and rebuilt around the copy. The finished table has all the constraints defined in \texttt{schema.sql}. Because the table is truncated first, running the load again with the same window gives the same result.
+
+\paragraph{Dump}
+\label{para:dump}
+
+The last stage writes the \texttt{stop} table to a \texttt{pg\_dump} archive in custom format.
+
+\subsubsection{Schema Constraints}
+\label{subsubsec:schema_constraints}
+
+The warehouse enforces the following constraints.
+\begin{itemize}
+    \item \textbf{Primary keys} on \texttt{stop\_id}
+    \item \textbf{Not NULL} on \texttt{rdt\_id} and \texttt{station\_code}.
+\end{itemize}
+
+\subsection{Distributed Database Architecture}
+\label{subsec:ddbms-architecture}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/architecture.drawio.png}
+\caption{The DDBMS Architecture}
+\Description{The high-level architecture of the distributed database management system.}
+\label{fig:ddbms_arch}
+\end{figure}
+
+
+The distributed database management system's architecture is composed of 3 nodes, A, B, and C, each with a respective database and web application loaded into them, as seen in Figure~\ref{fig:ddbms_arch}.
+Each node also has their own individual network, along with their own volume to ensure that nodes can work independently. However, all nodes are also connected through an internode network that facilitates communication between nodes. 
+Additionally, each node's respective database also featuers full central node replication, a 2-phase commit system, crash recovery, catch-up replication, and their respective logs. The specific implementation of these features is further detailed in Sections~\ref{sec:concurrency_control} and \ref{sec:global_failure_recovery}.
+
+The nodes are first set up with a configuration denoting their node ID, respective URL, port, and database. The database's schema is homogenous across all nodes in order to ensure that concurrency and the data in general remain consistent. 
+Node \texttt{C} acts the central node of the system, while nodes A and B are assigned as leaf nodes. The system utilizes a hybrid of multi-master and master-slave node architecture, as any node can coordinate the 2-phase commit process, but the central node C still acts as a master for full data replication.
+
+Bootstrapping determines where the data across the leaf nodes is split based on a computed boundary station code denoted as S\textsubscript{0}, which is the row-weighted median station code according to byte order, while idBase ensures that nodes don't generate the same \sql{stop\_id} without coordinating it first, preventing primary key collisions.
+After the central node is loaded with the database during bootstrapping, the data is also horizontally fragmented according to S\textsubscript{0}, where rows with \sql{station\_code} < S\textsubscript{0} are taken by node A, while rows with \sql{station\_code} >= S\textsubscript{0} are taken by node B. The computed boundary station code ensures that the rows are fairly balanced, with each 
+node having an approximately equal amount of rows. Any row present in A is not found in B, and vice versa, and the sum of leaf nodes' databases is equivalent to the full database found in the central node C. Batches of rows are inserted atomically and skip any \sql{stop\_id} that already exists. 
+Additionally, metadata such as the database's row count is sent out to all nodes and finalized atomically starting from the leaf nodes then to the central node \sql{C}.
+ 
+
+\subsection{Update and Recovery Mechanism Overview}
+\label{subsec:ddbms-updates-recovery}
+After the nodes are properly set-up, bootstrapped, and running, they are ready to process queries. An important aspect of a distributed database management system is its update and recovery mechanisms. This is extremely important when the goal is to create a concurrent system that ensures data is consistent, available, and accurate across 
+multiple nodes to every user, especially in the event of node failure or aborted transactions. Additionally, they ensure that the DDBMS follows the ACID properties, guaranteeing atomicity, consistency, isolation, and durability. 
+The implementation of concurrency control and consistency across updates in the DDBMS primarily uses the 2-phase commit, where a transaction only executes and commits if all the participant nodes say yes to the transaction. If any participant node responds with no, whether it's due to being in recovery or another reason, the transaction is immediately aborted and the error is logged. 
+As for the implementation of the global failure recovery system, the DDBMS utilizes (add here)
+
+
+Both mechanisms are explained further in-depth in the following sections.
+
+\subsection{DDBMS Operations}
+The distributed database management system supports three primary types of transactions on the \sql{stop} table, being the \texttt{CREATE, READ, and UPDATE} transactions. 
+
+\paragraph{CREATE}
+\label{para:create}
+The \texttt{CREATE} operation permits the creation of a 
+new route in the database, denoted by a new \sql{rdt\_id}. Creating a new route also requires the user to 
+assign anywhere from 2 to 10 stops to the route, where each stop added also creates a respective row in \sql{stop} with 
+its own unique \sql{stop\_id}. 
+
+\paragraph{READ}
+\label{para:read}
+The \texttt{READ} operation allows for the web application to read the contents of the database and display them to the user. This includes a paged list of every route in the database, 
+as well as each route's stops and their respective attributes such as arrival and departure time. Unlike the \texttt{CREATE} and \texttt{UDPATE} operations, the \texttt{READ} 
+operations do not necessitate a 2-phase commit system, since they do not actually change the database.
+ 
+\paragraph{UPDATE}
+\label{para:update}
+The \texttt{UPDATE} operation permits the user to edit the arrival and departure times of routes that are newly created from the 
+\texttt{CREATE} operation. For the sake of data integrity, the arrival and departure times of previously existing routes in the dataset 
+cannot be edited. Additionally, for the same reason, the arrival and departure times of a stop on a newly created route can only be updated once. 
+After all stops in a newly created route are updated to have their arrival and departure times, the route may no longer be edited further. Along with the 
+\texttt{CREATE} operation, this transaction necessitates the concurrency and consistency provided by the 2-phase commit.

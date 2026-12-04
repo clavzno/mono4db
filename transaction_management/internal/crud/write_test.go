@@ -42,6 +42,10 @@ func newLiveCluster(t *testing.T) map[config.NodeID]*liveNode {
 		participant := &twopc.Participant{Self: id, Pool: pool, Ready: ln.node.Ready}
 		ln.coord = NewCoordinator(ln.node, participant)
 		mux := apiMux(ln.node, ln.coord)
+		// for RouteInfo page, EditRouteTime page
+		mux.HandleFunc("GET /api/routes", HandleGetRoutes(ln.node))
+		mux.HandleFunc("GET /internal/routes", HandleInternalGetRoutes(ln.node))
+		mux.HandleFunc("POST /api/routes", HandleCreateRoute(ln.coord)) // for MakeRoute page
 		participant.Register(mux)
 		peerAPI := ownGIDs(t, id, mux)
 		mux.HandleFunc("GET /internal/health", func(w http.ResponseWriter, _ *http.Request) {
@@ -226,6 +230,87 @@ func TestWritesEndToEnd(t *testing.T) {
 		write(t, nodes, from, http.MethodDelete, target, "", 404)
 	}
 	wantNothingPrepared(t, nodes)
+}
+
+// for MakeRoute page
+func TestCreateRouteBatch(t *testing.T) {
+	const C, A, B = config.Central, config.LeafA, config.LeafB
+	const body = `{"station_codes":[" asd ","ZL","BRU"]}`
+
+	t.Run("one route spans both leaves", func(t *testing.T) {
+		nodes := newLiveCluster(t)
+		rec := serve(t, nodes[B].api, http.MethodPost, "/api/routes", body)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("status = %d: %s", rec.Code, rec.Body)
+		}
+		var resp createRouteResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if resp.Data.RdtID <= 0 {
+			t.Fatalf("rdt_id = %d, want a positive ID", resp.Data.RdtID)
+		}
+		waitCommitted(t, nodes)
+		for id, codes := range map[config.NodeID][]string{
+			C: {"ASD", "BRU", "ZL"},
+			A: {"ASD", "BRU"},
+			B: {"ZL"},
+		} {
+			rows, err := QueryRouteStops(testCtx(t), nodes[id].node.Pool)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, row := range rows {
+				got = append(got, row.StationCode)
+				if row.RdtID != resp.Data.RdtID || row.ArrivalTime != nil || row.DepartureTime != nil {
+					t.Errorf("%s: unexpected stop %+v for route %d", id.Name(), row, resp.Data.RdtID)
+				}
+			}
+			slices.Sort(got)
+			if !slices.Equal(got, codes) {
+				t.Errorf("%s: station codes = %v, want %v", id.Name(), got, codes)
+			}
+		}
+	})
+
+	for _, tc := range []struct {
+		name   string
+		codes  string
+		status int
+	}{
+		{name: "participant conflict rolls back the batch", codes: body, status: http.StatusConflict},
+		{name: "owning leaf down rejects the batch", codes: body, status: http.StatusServiceUnavailable},
+		{name: "one stop is invalid", codes: `{"station_codes":["ASD"]}`, status: http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			nodes := newLiveCluster(t)
+			var existing []ddbms.Row
+			if tc.status == http.StatusConflict {
+				// The second stop gets central's second ID and conflicts on leaf B.
+				existing = []ddbms.Row{{StopID: testIDBase + 4, RdtID: 99, StationCode: "ZL"}}
+				insertRow(t, nodes[B].node.Pool, existing[0])
+			}
+			if tc.status == http.StatusServiceUnavailable {
+				nodes[B].down.Store(true)
+			}
+			wantError(t, serve(t, nodes[C].api, http.MethodPost, "/api/routes", tc.codes), tc.status, "")
+			waitCommitted(t, nodes)
+			for id, node := range nodes {
+				rows, err := QueryRouteStops(testCtx(t), node.node.Pool)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var want []ddbms.Row
+				if id == B {
+					want = existing
+				}
+				if !slices.Equal(rows, want) {
+					t.Errorf("%s: stops = %+v, want %+v", id.Name(), rows, want)
+				}
+			}
+		})
+	}
 }
 
 // A participant that votes NO aborts the write on every node: 409.

@@ -11,7 +11,9 @@ SOURCE_URL_TEMPLATE = "https://blobs.duckdb.org/nl-railway/services-{year}.csv.g
 SOURCE_TIMEZONE = "Europe/Amsterdam"
 DEFAULT_YEAR = 2025
 DEFAULT_DATE_FROM = "2025-11-01"
-DEFAULT_DATE_TO = "2025-11-07"
+DEFAULT_DATE_TO = "2025-11-01"
+DEFAULT_TIME_FROM = "10:00"
+DEFAULT_TIME_TO = "10:30"
 
 SERVICES_COLUMNS: dict[str, str] = {
     "Service:RDT-ID": "BIGINT",

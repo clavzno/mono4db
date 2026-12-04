@@ -34,6 +34,18 @@ func QueryStopsByStation(ctx context.Context, pool *pgxpool.Pool, stationCode st
 	return pgx.CollectRows(rows, pgx.RowToStructByName[ddbms.Row])
 }
 
+// for RouteInfo and EditRouteTime pages
+// QueryRouteStops fetches all stop rows on this node, including unset times
+// Those that call this determine the order after gathering the rows they need
+func QueryRouteStops(ctx context.Context, pool *pgxpool.Pool) ([]ddbms.Row, error) {
+	rows, err := pool.Query(ctx, queryRouteStops)
+	if err != nil {
+		return nil, err
+	}
+
+	return pgx.CollectRows(rows, pgx.RowToStructByName[ddbms.Row])
+}
+
 // QueryInsertStop inserts row into this node's local stop table within tx
 // and returns the inserted row. Accepts a pgx.Tx so 2PC Phase 1 can run it
 // inside a prepared transaction.

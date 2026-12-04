@@ -138,6 +138,14 @@ func TestNew(t *testing.T) {
 
 // endpoints lists every route with a concrete path that matches it.
 var endpoints = []struct{ method, path, pattern string }{
+	// for RouteInfo page
+	// for EditRouteTime page
+	{"GET", "/api/routes", "GET /api/routes"},
+	// for MakeRoute page
+	{"POST", "/api/routes", "POST /api/routes"},
+	// for RouteInfo page
+	// for EditRouteTime page
+	{"GET", "/internal/routes", "GET /internal/routes"},
 	{"GET", "/api/stops/1", "GET /api/stops/{stop_id}"},
 	{"GET", "/api/stops", "GET /api/stops"},
 	{"POST", "/api/stops", "POST /api/stops"},

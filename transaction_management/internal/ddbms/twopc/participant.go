@@ -28,8 +28,11 @@ func (p *Participant) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /internal/2pc/abort", p.handleFinish(concurrency.RollbackPrepared))
 }
 
-// Prepare applies req.Op and leaves it prepared under req.GID. A nil error is a
+// OLD: Prepare applies req.Op and leaves it prepared under req.GID. A nil error is a
 // YES vote. The coordinator calls this directly when it is a participant.
+//
+// Prepare handles a single stop or a route batch under req.GID.
+// A nil error is a YES vote. The coordinator calls this directly when it is a participant.
 func (p *Participant) Prepare(ctx context.Context, req PrepareRequest) error {
 	prepared, err := concurrency.IsPrepared(ctx, p.Pool, req.GID)
 	if err != nil || prepared {
@@ -43,12 +46,21 @@ func (p *Participant) Prepare(ctx context.Context, req PrepareRequest) error {
 	if err != nil {
 		return err
 	}
+	// Roll back if either write path returns before preparing the transaction
+	defer tx.Rollback()
+
+	// For MakeRoute, prepare all this node's stops in the same transaction.
+	if len(req.Ops) > 0 {
+		return prepareRouteStops(ctx, tx, req)
+	}
+
 	image, err := tx.Apply(ctx, req.Op)
 	if err == nil {
 		err = replication.LogForDown(ctx, tx, p.Self, req.GID, req.Down, image)
 	}
 	if err != nil {
-		tx.Rollback()
+		// OLD: tx.Rollback() was here
+		// The deferred rollback also covers errors in the batch path above
 		return err
 	}
 	return tx.Prepare(ctx, req.GID)

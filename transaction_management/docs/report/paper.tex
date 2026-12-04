@@ -11,6 +11,8 @@
 \usepackage{tabularx}
 \usepackage{array}
 \usepackage{listings}
+\usepackage{enumitem}   % in preamble
+
 
 %%
 %% Inline SQL keywords. Use \sql{...}; it works inside tables and captions.
@@ -70,7 +72,7 @@
 
 %%
 %% Paper title.
-\title{A Data Warehouse and OLAP Application for the 2025 Dutch Railway Network}
+\title{A Distributed Database Management Systems for Transactions on the 2025 Dutch Railway Network}
 
 %%
 %% Authors
@@ -110,30 +112,24 @@
 \renewcommand{\shortauthors}{Trovato et al.}
 
 
-%%
-%% The abstract is a short summary of the work to be presented in the article.
-\begin{abstract}
-This set of guidelines for formatting your research paper has been adapted from the formatting guidelines for ACM SIG Proceedings. The Abstract should consist of 150 to 250 words in a single paragraph that provides the reader with a summary of your research/project and what you intend to do. It gives a brief description of the motivation for your research/project, the problem you intend to cover, the purpose and method for conducting your study, and your results and findings.
-\end{abstract}
-
 
 %%
 %% Keywords
 %% The author(s) should pick words that accurately describe the work being presented. 
 %% Separate the keywords with commas.
 %% Aside from proper nouns and acronyms, only the first letter of the first keyword should be capitalized
-\keywords{Data Warehouse, Dutch Railway, ETL, OLAP, Query Processing, Query Optimization}
+\keywords{OLTP, Distributed Database Management Systems, Dutch Railway, ETL, Concurrency, Data Recovery}
 
 %%
 %% This command processes the author and affiliation and title information and builds the first part of the formatted document.
 \maketitle
 
 \input{chapters/introduction}
-\input{chapters/etl_script}
 \input{chapters/ddb_design}
 \input{chapters/concurrency_control}
 \input{chapters/global_failure_recovery}
-\input{chapters/discussion_limitations}
+\input{chapters/discussion}
+\input{chapters/limitations}
 \input{chapters/conclusion}
 
 

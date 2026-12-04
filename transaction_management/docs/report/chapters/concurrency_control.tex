@@ -1,22 +1,98 @@
 \section{Concurrency Control and Consistency}
 \label{sec:concurrency_control}
 
-\begin{itemize}
-	\item How do you maintain global concurrency control through your web application and update strategy? 
-	\item Update Strategy. Referencing Exercise 5 Distributed Databases,
-	\begin{itemize}
-		\item Describe your update strategy to maintain database consistency such that updates in either Node 2 or Node 3 are replicated in the central node, and any updates in the central node are replicated in either Node 2 or Node 3? Is it a master-slave or a multi-master setup, or some other setup? Justify
-		\item Illustrate with the use of an algorithm (not source code). Which isolation level (read uncommitted, read committed, read repeatable and serializable) is most appropriate for your web application to support the highest volume of concurrent transactions while leaving the database in a consistent state? Justify your decision based on your experiments.
-		\item How is data transparency supported by your data replication and update strategy?
-	\end{itemize}
-	\item Method. Explain the methodology you employed to simulate global concurrency control.
-	\begin{itemize}
-		\item Describe the setup of your experiments
-		\item Show the concurrent transactions used to simulate the experiment / test cases.
-		\item How did you validate that the concurrency control, replication and update strategies such that these will leave the database in a consistent state?
-		\item Show your test results and give your analysis.
-		\item Use tables and diagrams accordingly to present your setup, test cases, test data, and test results.
-	\end{itemize}
-	\item Discussion. Discuss key insights from your replication and update strategies and analysis of results must be supported by citing relevant literature, i.e., how do your results confirm those reported in prior works?
+In the event of a \texttt{CREATE} or \texttt{UPDATE} transaction being made, the database undergoes changes such as the insertion or updating of rows. It is imprortant that 
+these changes are reflected to all users when the site performs its \texttt{READ} operations. As previously mentioned, in order to 
+facilitate transactions in a manner that maintains consistency, the DDBMS uses a 2-phase commit system.
 
+\subsection{2-Phase Commit System Design}
+\label{subsec:2pc-design}
+
+When a write transaction is made, it is first treated as a local transaction through a defined \text{localTx} struct, meaning it is only applied 
+to a single node's database and has greater control over the 2-phase commit commands beyond \texttt{COMMIT} and \texttt{ROLLBACK}. For a write query, 
+every copy of every affected row must be written, otherwise replicas would diverge. Table~\ref{tab:frag-writes} lists possible write scenarios and which nodes 
+they would affect. It is important to note that the node that recieves the write transaction request is deemed the coordinator, but the coordinator does not 
+necessarily have to a be a participant in the transaction. For example, if a write that would affect a row in nodes \texttt{A} and \texttt{C} is made to node \texttt{B}, then node 
+\texttt{B} is the coordinator, yet not a participant. Additionally, every node also keeps a coordinator log that tracks any of the 4 states that the transaction may be in, which are as follows: 
+
+\begin{enumerate}[label=\textbf{\arabic*.}, itemsep=2pt, leftmargin=*]
+  \item \texttt{started}: transactions and participants exist but nothing has been executed yet
+  \item \texttt{commit}: decision has been made to commit
+  \item \texttt{aborted}: decision has been made to abort
+  \item \texttt{done}: every participant node has akcnowledged the decision
+\end{enumerate}
+
+Every local transaction on every node is run with the isolation level \texttt{READ COMMITTED}. Since PostgreSQL is used, \texttt{READ UNCOMMITTED} does not exist, but dirty reads are still not permitted as a row changed by a prepared yet 
+uncommitted transaction is still invisible to other transactions until \texttt{COMMIT PREPARE} executes and is acknowledged. This also results in fewer transactions resulting in an abortion, as using 
+\texttt{REPEATABLE READ} or \texttt{SERIALIZABLE} as the isolation level may result in serialization failure, which would cause a participant node to respond with NO. Since \texttt{READ COMMITTED} waits for the row 
+lock to drop and reads the latest commit before continuing, this isolation levels strikes a balance between safe, ACID-compliant transactions and efficiency.
+
+\begin{table}[htbp]
+\centering
+\scriptsize
+\caption{Fragment computation for write queries.}
+\label{tab:frag-writes}
+\Description{Mapping of write queries to the fragments they affect and the data items they produce.}
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\columnwidth}{>{\raggedright\arraybackslash}p{3.4cm} >{\centering\arraybackslash}X >{\centering\arraybackslash}X}
+\toprule
+\textbf{Write $q$} & \textbf{$\text{frag}(q)$} & \textbf{$P(q)$} \\
+\midrule
+Affects only rows in $R_A$ & $\{A\}$ & $\{C, A\}$ \\
+\addlinespace[4pt]
+Affects only rows in $R_B$ & $\{B\}$ & $\{C, B\}$ \\
+\addlinespace[4pt]
+Affects rows in both fragments, or moves a row between fragments & $\{A, B\}$ & $\{C, A, B\}$ \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{2-Phase Commit System Algorithm}
+\label{subsec:2pc-algo}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/2pc.drawio.png}
+\caption{Stages of the 2-Phase Commit.}
+\Description{The stages of the 2-PC system}
+\label{fig:2pc}
+\end{figure}
+
+Figure~\ref{fig:2pc} depicts the succeeding steps of the algorithm used to implement the 2-phase commit system, with a more in-depth explanation below.
+
+
+\begin{enumerate}[label=\textbf{Step \arabic*.}, itemsep=2pt, leftmargin=*]
+  \item At the start of each transaction, the coordinator node $N$ generates a \texttt{gid}, a global identifier for the transaction.
+  \item $N$ checks the health of all participant nodes and leaves out nodes that are down, as they can catch up later during recovery via replication. The write is refused if some row would have no copy among the rest, or if C is down and the row would move between leaves.
+  \item $N$ logs the \texttt{gid} as \texttt{started} with the active participant nodes.
+  \item For phase 1, each active participant node is sent a \texttt{PREPARE} request from $N$ containing the \texttt{gid} and the write in the order of C, A, and B. \texttt{PREPARE TRANSACTION} allows for the write to remain durable locally while both maintaining the row lock and remaining uncommitted.
+  \item If at any time a node reports that it is not ready to perform a write or cannot acquire its row lock and responds with NO, the transaction is immediately aborted. The use of a fixed order prevents deadlocks.
+  \item If a transaction is aborted, $N$ logs \texttt{gid} as \texttt{aborted} and every participant that responded with YES rollbacks the query locally, then sends an \texttt{ACK}. After it recieves \texttt{ACK} from all participants, \texttt{gid} is logged as \texttt{done}, failure is reported to the user, followed by termination.
+  \item Otherwise, if every participant node responds with YES, then \texttt{gid} is logged as \texttt{commit}, meaning the transaction can push through across all participants.
+  \item For phase 2, each active participant node is sent a \texttt{COMMIT} request from $N$ containing \texttt{gid} and runs \texttt{COMMIT PREPARED}, which releases locks and makes changes visible. After every particpant node sends \texttt{ACK}, $N$ logs \texttt{gid} as \texttt{done}.
+\end{enumerate}
+
+After a sucessful write operation through the 2-phase commit system, the data is succesfully replicated across all participant nodes, ensuring concurrency. With regards to data transpraency, users send every query to any node through the same API and never name a fragment or replica. Additionally, the replication 
+across all nodes ensures that the use of nodes and fragmentation is succesfully abstracted from the user.
+
+\subsection{Methodology}
+\label{subsec:concurrency-method}
+
+\subsubsection{Experiment Setup}
+\label{subsubsec:concurrency_setup}
+
+The experiments for the implementation of concurrency are run on a disposable PostgreSQL server that simulates the necessary conditions of the system for each test. The following test cases are simulated:
+\begin{itemize}
+    \item \textbf{Concurrent reads.} The same row is read by nodes \texttt{A}, \texttt{B}, and \texttt{C} concurrently.
+    \item \textbf{Concurrent write and read.} A row is updated at node \texttt{A} with \texttt{hold\_ms=3000}. During the hold, the same row is read at nodes \texttt{B} and \texttt{C}, then again after the write returns.
+    \item \textbf{Concurrent writes.} A row is updated at nodes \texttt{A} and \texttt{B} at the same time, each with a \texttt{hold\_ms=3000}
 \end{itemize}
+
+A test script run on the Docker host is used to simulate the scenarios. Each case inserts its own rows during setup, so cases do not interfere with each other.
+
+
+\subsubsection{Test Cases}
+\label{subsubsec:concurrency_test_cases}
+Table~\ref{tab:test_cases} details all test cases, where tests with ID $R1$, $R2$, and $R3$ are the test cases pertaining to concurrency. $r_A$ is a row in $A$'s fragment, $r_B$ is a row in $B$'s fragment, and $r_C$ is a row in $C$'s fragment.
+
+
