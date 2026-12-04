@@ -74,27 +74,27 @@
 \subsection{Recovery Algorithm Diagrams and Facilities}
 
 \begin{figure}[t]
-\centering
-\includegraphics[width=\columnwidth]{figures/2pc_coordinator_recovery.png}
-\caption{Coordinator Recovery Algorithm}
-\Description{The algorithm used by the coordinator if it crashes mid-transaction.}
-\label{fig:coordinator_recovery}
+    \centering
+    \includegraphics[width=\columnwidth]{figures/2pc_coordinator_recovery.png}
+    \caption{Coordinator Recovery Algorithm}
+    \Description{The algorithm used by the coordinator if it crashes mid-transaction.}
+    \label{fig:coordinator_recovery}
 \end{figure}
 
 \begin{figure}[t]
-\centering
-\includegraphics[width=\columnwidth]{figures/2pc_participant_recovery.png}
-\caption{Participant Recovery Algorithm}
-\Description{The algorithm used by the participant if it crashes mid-transaction.}
-\label{fig:participant_recovery}
+    \centering
+    \includegraphics[width=\columnwidth]{figures/2pc_participant_recovery.png}
+    \caption{Participant Recovery Algorithm}
+    \Description{The algorithm used by the participant if it crashes mid-transaction.}
+    \label{fig:participant_recovery}
 \end{figure}
 
 \begin{figure}[t]
-\centering
-\includegraphics[width=\columnwidth]{figures/catchup_recovery.png}
-\caption{Catchup Recovery Algorithm}
-\Description{The algorithm used by nodes to recover and maintain consistency after a crash.}
-\label{fig:catchup_recovery}
+    \centering
+    \includegraphics[width=\columnwidth]{figures/catchup_recovery.png}
+    \caption{Catchup Recovery Algorithm}
+    \Description{The algorithm used by nodes to recover and maintain consistency after a crash.}
+    \label{fig:catchup_recovery}
 \end{figure}
 
 \begin{table*}[t]
@@ -151,9 +151,87 @@
 \subsection{Web Deployment}
 
 \begin{figure}[t]
-\centering
-\includegraphics[width=\columnwidth]{figures/railway_deployment.png}
-\caption{Railway Deployment}
-\Description{The railway structure used in the deployment.}
-\label{fig:railway_deployment}
+    \centering
+    \includegraphics[width=\columnwidth]{figures/railway_deployment.png}
+    \caption{Railway Deployment}
+    \Description{The railway structure used in the deployment.}
+    \label{fig:railway_deployment}
 \end{figure}
+
+
+
+\subsection{Failure and Recovery Test Script}
+
+\begin{lstlisting}[language=Python, caption={Recovery test scripts}, label={lst:crash_script}]
+# Case 1: Writes to stop AC on web-child1 while web-central is stopped (verifies down=["site1"]).
+
+prompt_until_down("Central", "`web-central` and `db-central`", args.central)
+c1_status, c1_body = edit_stop_time_via_ui(...)   # update AC at web-child1
+local_a_status, local_a_row = fetch_local_stop(args.child1, stop_a)
+c1_pass = (
+    c1_status == 200
+    and c1_body.get("decision") == "commit"
+    and "site1" in (c1_body.get("down") or [])
+    and "site2" in (c1_body.get("participants") or [])
+    and local_a_status == 200
+    and local_a_row.get("arrival_time") == STOP_A_ARRIVAL_ISO
+    and local_a_row.get("departure_time") == STOP_A_DEPARTURE_ISO
+)
+
+# Case 2: Waits for web-central recovery & verifies db-central caught up via local read + UI.
+
+c2_health_log = prompt_and_wait_healthy("Central", "`db-central` and `web-central`", args.central)
+central_a_status, central_a_row = fetch_local_stop(args.central, stop_a)
+c2_pass = (
+    central_a_status == 200
+    and central_a_row.get("arrival_time") == STOP_A_ARRIVAL_ISO
+    and central_a_row.get("departure_time") == STOP_A_DEPARTURE_ISO
+)
+
+# Case 3: Writes to stop ZZS on web-central while web-child2 is stopped (verifies down=["site3"]).
+
+prompt_until_down("Leaf B", "`web-child2` and `db-child2`", args.child2)
+c3_status, c3_body = edit_stop_time_via_ui(...)   # update ZZS at web-central
+local_c_status, local_c_row = fetch_local_stop(args.central, stop_b)
+c3_pass = (
+    c3_status == 200
+    and c3_body.get("decision") == "commit"
+    and "site3" in (c3_body.get("down") or [])
+    and "site1" in (c3_body.get("participants") or [])
+    and local_c_status == 200
+    and local_c_row.get("arrival_time") == STOP_B_ARRIVAL_ISO
+    and local_c_row.get("departure_time") == STOP_B_DEPARTURE_ISO
+)
+
+# Case 4: Waits for web-child2 recovery & verifies db-child2 caught up via local read + UI.
+
+c4_health_log = prompt_and_wait_healthy("Leaf B", "`db-child2` and `web-child2`", args.child2)
+child2_b_status, child2_b_row = fetch_local_stop(args.child2, stop_b)
+c4_pass = (
+    child2_b_status == 200
+    and child2_b_row.get("arrival_time") == STOP_B_ARRIVAL_ISO
+    and child2_b_row.get("departure_time") == STOP_B_DEPARTURE_ISO
+)
+\end{lstlisting}
+
+
+\begin{lstlisting}[language=Python, caption={Crash and recovery script}, label={lst:crash_script}]
+def crash(node: Node, with_db: bool) -> None:
+    info(f"Crashing node {node.name}")
+    docker("kill", node.web)
+    if with_db:
+        docker("kill", node.db)
+
+
+def recover(node: Node) -> None:
+    info(f"Recovering node {node.name}")
+    docker("start", node.db)  # does nothing if it is already running
+    docker("start", node.web)
+
+    deadline = time.monotonic() + HEALTH_TIMEOUT_IN_S
+    while health(node) != 200:
+        if time.monotonic() >= deadline:
+            fail(f"{node.name} was not healthy after {HEALTH_TIMEOUT_IN_S}s")
+        time.sleep(1)
+    info(f"Node {node.name} is healthy")
+\end{lstlisting}

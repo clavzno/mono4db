@@ -65,6 +65,8 @@ The experiments for the recovery are run in the same manner as the ones in (Sect
 
 Each case ends by recovering every node and releasing all the locks taken. A background client runs at the same time, and keeps writing to other rows on every available node. This ensures that the failures happen while concurrent transactions are executing.
 
+The exact test scripts used to simulate the following test cases can be found in Appendix~\ref{app:recovery_script} while the script used to simulate crash and recovery can be found in Appendix~\ref{app:crash_script}.
+
 Table~\ref{tab:test_cases} details relevant test cases, where $r_A$ is a row in $A$'s fragment, while $r_B$ is a row in $B$'s fragment.
 
 \subsubsection{Validation and Results}
