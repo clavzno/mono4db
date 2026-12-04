@@ -3,7 +3,7 @@
 
 The Dutch railway network is very highly utilized compared to those of other countries. NS and several other operators run their trains on the same infrastructure, and recording the stops of every train for a whole year therefore means working with tens of millions of stop events. Considering this volume, a single database server is both a bottleneck and a single point of failure, so records are better in a distributed database where they are spread over several nodes that can keep serving them when one of them fails.
 
-This paper describes how we turned raw Dutch railway records into a distributed database with three nodes as well as a CRUD web application. This section defines the railway and database terms used in the paper, describes the dataset, summarizes the exploratory data analysis (EDA) that shaped the design, describes the application, and states who the system is for.
+This paper describes how raw Dutch railway records were transformed into a distributed database with three nodes as well as a CRUD web application. This section defines the railway and database terms used in the paper, describes the dataset, summarizes the exploratory data analysis (EDA) that shaped the design, describes the application, and states who the system is for.
 
 The code is available at \url{https://github.com/zrygan/mono4db}, in \texttt{transaction\_management/}.
 
@@ -21,9 +21,7 @@ The code is available at \url{https://github.com/zrygan/mono4db}, in \texttt{tra
 
 The dataset covers every service on the Dutch network in the 2025 calendar year. It contains $22{,}226{,}311$ rows. Each row is one stop of one service. The rows cover $2{,}402{,}665$ services over 365 days and 578 station codes, a count that includes stations outside the Netherlands served by international trains.
 
-Each row has 20 columns that fall into two groups. The \texttt{Service:*} columns describe the whole trip and repeat on every stop of it. These are the service identifier, date, type (e.g., ``Intercity'' or ``Sprinter''), operating company, train number, the two cancellation flags, and the maximum delay of the trip. The \texttt{Stop:*} columns describe one stop. These are the stop identifier, the station code and name, the arrival and departure times with their delays and cancellation flags, the planned and actual platform, and a platform change flag.
-
-Only five of these columns are kept in the database: the stop identifier, the service identifier, the arrival time, the departure time, and the station code. Rather than using the entire dataset, only a 30-minute window (November 1 2025, 10:00AM to 10:30AM) is used rather than the whole year. Note that if a service starts at November 1 2025, 10:28AM then ends after the 30-minute window at November 1, 2025, 10:40AM, the entire service is still included and not cut in half.
+Only five of the original dataset's columns are kept in the database: the stop identifier, the service identifier, the arrival time, the departure time, and the station code. Rather than using the entire dataset, only a 30-minute window (November 1 2025, 10:00AM to 10:30AM) is used rather than the whole year. Note that if a service starts at November 1 2025, 10:28AM then ends after the 30-minute window at November 1, 2025, 10:40AM, the entire service is still included and not cut in half.
 
 \subsection{Exploratory Data Analysis}
 \label{subsec:eda}
