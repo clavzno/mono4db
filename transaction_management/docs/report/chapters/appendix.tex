@@ -160,9 +160,342 @@
 
 
 
+\subsection{Concurrency Test Script}
+
+\begin{lstlisting}[language=Python, caption={Concurrency test scripts}, label={lst:concurrency_script}]
+func TestCase1ConcurrentReadsSameRow(t *testing.T) {
+    cluster := newReadCluster(t)
+
+    rowA := ddbms.Row{
+        StopID:        101,
+        RdtID:         1001,
+        ArrivalTime:   timePtr(time.Date(2026, 5, 1, 8, 15, 0, 0, time.UTC)),
+        DepartureTime: timePtr(time.Date(2026, 5, 1, 8, 20, 0, 0, time.UTC)),
+        StationCode:   "AMS", // "AMS" < "M" -> leaf A (site2)
+    }
+    rowB := ddbms.Row{
+        StopID:        201,
+        RdtID:         2001,
+        ArrivalTime:   timePtr(time.Date(2026, 5, 1, 9, 45, 0, 0, time.UTC)),
+        DepartureTime: timePtr(time.Date(2026, 5, 1, 9, 50, 0, 0, time.UTC)),
+        StationCode:   "UT", // "UT" >= "M" -> leaf B (site3)
+    }
+    // Byte-order (COLLATE "C") check: lowercase 'a' (0x61) >= 'M' (0x4D) -> leaf B.
+    rowBLower := ddbms.Row{
+        StopID:      202,
+        RdtID:       2002,
+        StationCode: "asd",
+    }
+
+    cluster.seedRow(t, rowA)
+    cluster.seedRow(t, rowB)
+    cluster.seedRow(t, rowBLower)
+
+    cases := []struct {
+        name           string
+        row            ddbms.Row
+        readersPerNode int
+        wantServedBy   map[config.NodeID]config.NodeID
+    }{
+        {
+            name:           "r_A single reader per node",
+            row:            rowA,
+            readersPerNode: 1,
+            wantServedBy: map[config.NodeID]config.NodeID{
+                config.LeafA:   config.LeafA,   // A serves locally (site2)
+                config.LeafB:   config.Central, // B forwards to C (site1)
+                config.Central: config.Central, // C serves locally (site1)
+            },
+        },
+        {
+            name:           "r_A burst of concurrent readers per node",
+            row:            rowA,
+            readersPerNode: 8,
+            wantServedBy: map[config.NodeID]config.NodeID{
+                config.LeafA:   config.LeafA,
+                config.LeafB:   config.Central,
+                config.Central: config.Central,
+            },
+        },
+        {
+            name:           "r_B single reader per node",
+            row:            rowB,
+            readersPerNode: 1,
+            wantServedBy: map[config.NodeID]config.NodeID{
+                config.LeafB:   config.LeafB,   // B serves locally (site3)
+                config.LeafA:   config.Central, // A forwards to C (site1)
+                config.Central: config.Central, // C serves locally (site1)
+            },
+        },
+        {
+            name:           "r_B burst of concurrent readers per node",
+            row:            rowB,
+            readersPerNode: 8,
+            wantServedBy: map[config.NodeID]config.NodeID{
+                config.LeafB:   config.LeafB,
+                config.LeafA:   config.Central,
+                config.Central: config.Central,
+            },
+        },
+        {
+            name:           "r_B lowercase byte-order station concurrent readers",
+            row:            rowBLower,
+            readersPerNode: 4,
+            wantServedBy: map[config.NodeID]config.NodeID{
+                config.LeafB:   config.LeafB,
+                config.LeafA:   config.Central,
+                config.Central: config.Central,
+            },
+        },
+    }
+
+    for _, tc := range cases {
+        t.Run(tc.name, func(t *testing.T) {
+            type result struct {
+                node   config.NodeID
+                status int
+                resp   crud.StopResponse
+                raw    string
+                err    error
+            }
+
+            total := len(config.AllNodes) * tc.readersPerNode
+            results := make([]result, total)
+
+            var ready sync.WaitGroup
+            ready.Add(total)
+            start := make(chan struct{})
+
+            var wg sync.WaitGroup
+            wg.Add(total)
+
+            ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+            defer cancel()
+
+            idx := 0
+            for _, nodeID := range config.AllNodes {
+                for range tc.readersPerNode {
+                    slot := idx
+                    id := nodeID
+                    idx++
+                    go func() {
+                        defer wg.Done()
+                        ready.Done()
+                        <-start
+                        status, resp, raw, err := cluster.getStop(ctx, id, tc.row.StopID)
+                        results[slot] = result{node: id, status: status, resp: resp, raw: raw, err: err}
+                    }()
+                }
+            }
+
+            ready.Wait()
+            within(t, 5*time.Second, tc.name, func() {
+                close(start)
+                wg.Wait()
+            })
+
+            for i, r := range results {
+                if r.err != nil {
+                    t.Errorf("reader %d on %s (%s): request error: %v", i, r.node.Name(), r.node, r.err)
+                    continue
+                }
+                if r.status != http.StatusOK {
+                    t.Errorf("reader %d on %s (%s): status %d, want 200; body=%s", i, r.node.Name(), r.node, r.status, r.raw)
+                    continue
+                }
+                if !rowsEqual(r.resp.Data, tc.row) {
+                    t.Errorf("reader %d on %s (%s): got row %+v, want %+v", i, r.node.Name(), r.node, r.resp.Data, tc.row)
+                }
+                if want := tc.wantServedBy[r.node]; r.resp.ServedBy != want {
+                    t.Errorf("reader %d on %s (%s): served_by=%s, want %s (per docs/ddbms.md R(q))",
+                        i, r.node.Name(), r.node, r.resp.ServedBy, want)
+                }
+            }
+        })
+    }
+
+    // Verify seeded rows are unchanged and cluster satisfies all post-condition invariants.
+    for _, want := range []ddbms.Row{rowA, rowB, rowBLower} {
+        ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+        got, err := crud.QueryStopByID(ctx, cluster.pools[config.Central], want.StopID)
+        cancel()
+        if err != nil {
+            t.Fatalf("post-check QueryStopByID(%d) on C: %v", want.StopID, err)
+        }
+        if !rowsEqual(got, want) {
+            t.Errorf("post-check row %d changed: got %+v, want %+v", want.StopID, got, want)
+        }
+    }
+    cluster.assertConsistent(t)
+}
+
+func TestPreparedRowsBlockWritersNotReaders(t *testing.T) {
+    sut, obs := newPools(t)
+    ctx := testCtx(t)
+    seed(t, ctx, obs, 1, 2)
+    gid := prepareOps(t, ctx, sut, updateOp(1, 11), deleteOp(2), insertOp(3, 33))
+
+    checkRow(t, obs, 1, 10)
+    checkRow(t, obs, 2, 10)
+    checkRow(t, obs, 3, 0)
+
+    // The writers run at once, so the test waits for one LockTimeout only.
+    var wg sync.WaitGroup
+    for name, op := range map[string]fragmentation.Op{
+        "update of an updated row": updateOp(1, 99),
+        "delete of a deleted row":  deleteOp(2),
+        "insert of an inserted id": insertOp(3, 99),
+    } {
+        tx := begin(t, ctx, sut)
+        wg.Go(func() {
+            defer tx.Rollback()
+            bounded, cancel := context.WithTimeout(ctx, 12*time.Second)
+            defer cancel()
+            start := time.Now()
+            _, err := tx.Apply(bounded, op)
+            elapsed := time.Since(start)
+            if err == nil || Reason(err) != "lock timeout" {
+                t.Errorf("%s: err = %v, want reason \"lock timeout\"", name, err)
+                return
+            }
+            if elapsed < 4500*time.Millisecond || elapsed > 9*time.Second {
+                t.Errorf("%s: gave up after %v, want about %s", name, elapsed, LockTimeout)
+            }
+        })
+    }
+    waitForLockWaiter(t, ctx, obs)
+    checkRow(t, obs, 1, 10) // readers are not queued behind waiting writers
+    wg.Wait()
+
+    // Before the commit: still prepared, still invisible, no connection leaked.
+    checkPrepared(t, ctx, obs, gid, true)
+    checkRow(t, obs, 1, 10)
+    checkRow(t, obs, 2, 10)
+    checkRow(t, obs, 3, 0)
+    checkReleased(t, sut)
+
+    // After the commit: the prepared changes become visible and the gid is gone.
+    if err := CommitPrepared(ctx, sut, gid); err != nil {
+        t.Fatalf("CommitPrepared: %v", err)
+    }
+    checkPrepared(t, ctx, obs, gid, false)
+    checkRow(t, obs, 1, 11) // update is visible
+    checkRow(t, obs, 2, 0)  // delete is visible
+    checkRow(t, obs, 3, 33) // insert is visible
+
+    // The row locks are released: writers that timed out before now go through.
+    for name, op := range map[string]fragmentation.Op{
+        "update of a committed row": updateOp(1, 12),
+        "insert of a free id":       insertOp(2, 22), // id 2 was deleted
+    } {
+        tx := begin(t, ctx, sut)
+        fast, cancel := context.WithTimeout(ctx, 2*time.Second) // well under LockTimeout
+        if _, err := tx.Apply(fast, op); err != nil {
+            t.Errorf("%s after the commit: err = %v, want success", name, err)
+        }
+        cancel()
+        tx.Rollback() // leave the committed data as it is
+    }
+    checkRow(t, obs, 1, 11)
+    checkRow(t, obs, 2, 0)
+    checkReleased(t, sut)
+}
+
+
+func TestCoordinateWrites(t *testing.T) {
+    // The first stop_id each coordinator generates: id_base + offset.
+    newRow := func(at config.NodeID, station string) string {
+        return fmt.Sprintf("%d|99|-|-|%s", testIDBase+fragmentation.NodeInsertOffset(at), station)
+    }
+    type rows = []string
+    tests := []struct {
+        name  string
+        op    fragmentation.Op
+        parts []config.NodeID
+        want  func(at config.NodeID) (cRows, aRows, bRows rows)
+    }{
+        {"insert into A", insertOp("BBB"), []config.NodeID{nC, nA}, func(at config.NodeID) (rows, rows, rows) {
+            n := newRow(at, "BBB")
+            return rows{seedA, seedB, n}, rows{seedA, n}, rows{seedB}
+        }},
+        {"insert at s0 goes to B", insertOp(testS0), []config.NodeID{nC, nB}, func(at config.NodeID) (rows, rows, rows) {
+            n := newRow(at, testS0)
+            return rows{seedA, seedB, n}, rows{seedA}, rows{seedB, n}
+        }},
+        {"insert lowercase goes to B by byte order", insertOp("abc"), []config.NodeID{nC, nB}, func(at config.NodeID) (rows, rows, rows) {
+            n := newRow(at, "abc")
+            return rows{seedA, seedB, n}, rows{seedA}, rows{seedB, n}
+        }},
+        {"update within A", updateOp(1, "BBB"), []config.NodeID{nC, nA}, func(config.NodeID) (rows, rows, rows) {
+            return rows{"1|99|-|-|BBB", seedB}, rows{"1|99|-|-|BBB"}, rows{seedB}
+        }},
+        {"move A to B", updateOp(1, "XXX"), []config.NodeID{nC, nA, nB}, func(config.NodeID) (rows, rows, rows) {
+            return rows{"1|99|-|-|XXX", seedB}, nil, rows{"1|99|-|-|XXX", seedB}
+        }},
+        {"move B to A", updateOp(2, "BBB"), []config.NodeID{nC, nA, nB}, func(config.NodeID) (rows, rows, rows) {
+            return rows{seedA, "2|99|-|-|BBB"}, rows{seedA, "2|99|-|-|BBB"}, nil
+        }},
+        {"delete from A", deleteOp(1), []config.NodeID{nC, nA}, func(config.NodeID) (rows, rows, rows) {
+            return rows{seedB}, nil, rows{seedB}
+        }},
+        {"delete from B", deleteOp(2), []config.NodeID{nC, nB}, func(config.NodeID) (rows, rows, rows) {
+            return rows{seedA}, rows{seedA}, nil
+        }},
+    }
+
+    for _, tc := range tests {
+        for _, at := range config.AllNodes {
+            t.Run(tc.name+"/at "+at.Name(), func(t *testing.T) {
+                cl := newCluster(t)
+                var orig *int64
+                if tc.op.Row != nil {
+                    id := tc.op.Row.StopID
+                    orig = &id
+                }
+
+                res, err := cl.coordinate(testCtx(t), at, tc.op, 0)
+                if err != nil {
+                    t.Fatalf("Coordinate: %v", err)
+                }
+                if res.Decision != DecisionCommit || len(res.Down) != 0 || !slices.Equal(res.Participants, tc.parts) {
+                    t.Errorf("result = %+v, want commit by %v with none down", res, tc.parts)
+                }
+                if orig != nil && tc.op.Row.StopID != *orig {
+                    t.Errorf("caller's row was modified: stop_id %d", tc.op.Row.StopID)
+                }
+                if tc.op.Kind == fragmentation.OpInsert {
+                    if want := testIDBase + fragmentation.NodeInsertOffset(at); res.Row == nil || res.Row.StopID != want {
+                        t.Errorf("result row = %+v, want stop_id %d", res.Row, want)
+                    }
+                }
+                cl.waitResolved(config.AllNodes...)
+                cRows, aRows, bRows := tc.want(at)
+                cl.wantRows(nC, cRows...)
+                cl.wantRows(nA, aRows...)
+                cl.wantRows(nB, bRows...)
+                cl.checkLogged(at, res)
+                for _, id := range config.AllNodes {
+                    if got := cl.repl(id); len(got) != 0 {
+                        t.Errorf("replication log on %s with no node down = %v", id.Name(), got)
+                    }
+                    // N* never sends itself HTTP requests; non-participants get nothing.
+                    if id == at || !slices.Contains(tc.parts, id) {
+                        if n := len(cl.received(id, "prepare")) + len(cl.received(id, "commit")); n != 0 {
+                            t.Errorf("%s received %d 2PC requests, want none", id.Name(), n)
+                        }
+                    }
+                }
+            })
+        }
+    }
+}
+\end{lstlisting}
+
+
+
 \subsection{Failure and Recovery Test Script}
 
-\begin{lstlisting}[language=Python, caption={Recovery test scripts}, label={lst:crash_script}]
+\begin{lstlisting}[language=Python, caption={Recovery test scripts}, label={lst:recovery_script}]
 # Case 1: Writes to stop AC on web-child1 while web-central is stopped (verifies down=["site1"]).
 
 prompt_until_down("Central", "`web-central` and `db-central`", args.central)
