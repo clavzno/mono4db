@@ -1,7 +1,24 @@
+\onecolumn
 \section{Appendix}
 
+% Listing style: wrap long lines, hide the visible-space marker, and use a frame
+% that can break cleanly across pages.
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  breaklines=true,
+  postbreak=\mbox{\textcolor{gray}{$\hookrightarrow$}\space},
+  showstringspaces=false,
+  keepspaces=true,
+  columns=fullflexible,
+  frame=leftline,
+  numbers=left,
+  numberstyle=\tiny\color{gray},
+  xleftmargin=1.6em
+}
+
+
 \subsection{Testcases}
-\begin{table*}[t]
+\begin{table}[H]
     \centering
     \footnotesize
     \caption{Test cases}
@@ -67,37 +84,37 @@
         Abort-on-recovery tests passed. \\
         \bottomrule
     \end{tabular}
-\end{table*}
+\end{table}
 
 
 
 \subsection{Recovery Algorithm Diagrams and Facilities}
 
-\begin{figure}[t]
+\begin{figure}[H]
     \centering
-    \includegraphics[width=\columnwidth]{figures/2pc_coordinator_recovery.png}
+    \includegraphics[width=0.5\textwidth,keepaspectratio]{figures/2pc_coordinator_recovery.png}
     \caption{Coordinator Recovery Algorithm}
     \Description{The algorithm used by the coordinator if it crashes mid-transaction.}
     \label{fig:coordinator_recovery}
 \end{figure}
 
-\begin{figure}[t]
+\begin{figure}[H]
     \centering
-    \includegraphics[width=\columnwidth]{figures/2pc_participant_recovery.png}
+    \includegraphics[width=0.5\textwidth,keepaspectratio]{figures/2pc_participant_recovery.png}
     \caption{Participant Recovery Algorithm}
     \Description{The algorithm used by the participant if it crashes mid-transaction.}
     \label{fig:participant_recovery}
 \end{figure}
 
-\begin{figure}[t]
+\begin{figure}[H]
     \centering
-    \includegraphics[width=\columnwidth]{figures/catchup_recovery.png}
+    \includegraphics[width=0.5\textwidth,keepaspectratio]{figures/catchup_recovery.png}
     \caption{Catchup Recovery Algorithm}
     \Description{The algorithm used by nodes to recover and maintain consistency after a crash.}
     \label{fig:catchup_recovery}
 \end{figure}
 
-\begin{table*}[t]
+\begin{table}[H]
     \centering
     \small
     \caption{Facilities built to support recovery}
@@ -144,15 +161,15 @@
         \texttt{internal/\allowbreak ddbms/\allowbreak replication/\allowbreak puller.go} : \texttt{CatchUp}, \texttt{PullFrom}, \texttt{Puller.Run} \\
         \bottomrule
     \end{tabular}
-\end{table*}
+\end{table}
 
 
 
 \subsection{Web Deployment}
 
-\begin{figure}[t]
+\begin{figure}[H]
     \centering
-    \includegraphics[width=\columnwidth]{figures/railway_deployment.png}
+    \includegraphics[width=0.6\textwidth]{figures/railway_deployment.png}
     \caption{Railway Deployment}
     \Description{The railway structure used in the deployment.}
     \label{fig:railway_deployment}
@@ -162,7 +179,7 @@
 
 \subsection{Concurrency Test Script}
 
-\begin{lstlisting}[language=Python, caption={Concurrency test scripts}, label={lst:concurrency_script}]
+\begin{lstlisting}[language={}, caption={Concurrency test scripts}, label={lst:concurrency_script}]
 func TestCase1ConcurrentReadsSameRow(t *testing.T) {
     cluster := newReadCluster(t)
 
