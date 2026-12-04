@@ -1,7 +1,7 @@
 \section{Concurrency Control and Consistency}
 \label{sec:concurrency_control}
 
-In the event of a \texttt{CREATE} or \texttt{UPDATE} transaction being made, the database undergoes changes such as the insertion or updating of rows. It is imprortant that 
+In the event of a \texttt{CREATE} or \texttt{UPDATE} transaction being made, the database undergoes changes such as the insertion or updating of rows. It is important that 
 these changes are reflected to all users when the site performs its \texttt{READ} operations. As previously mentioned, in order to 
 facilitate transactions in a manner that maintains consistency, the DDBMS uses a 2-phase commit system.
 
@@ -11,7 +11,7 @@ facilitate transactions in a manner that maintains consistency, the DDBMS uses a
 When a write transaction is made, it is first treated as a local transaction through a defined \text{localTx} struct, meaning it is only applied 
 to a single node's database and has greater control over the 2-phase commit commands beyond \texttt{COMMIT} and \texttt{ROLLBACK}. For a write query, 
 every copy of every affected row must be written, otherwise replicas would diverge. Table~\ref{tab:frag-writes} lists possible write scenarios and which nodes 
-they would affect. It is important to note that the node that recieves the write transaction request is deemed the coordinator, but the coordinator does not 
+they would affect. It is important to note that the node that receives the write transaction request is deemed the coordinator, but the coordinator does not 
 necessarily have to a be a participant in the transaction. For example, if a write that would affect a row in nodes \texttt{A} and \texttt{C} is made to node \texttt{B}, then node 
 \texttt{B} is the coordinator, yet not a participant. Additionally, every node also keeps a coordinator log that tracks any of the 4 states that the transaction may be in, which are as follows: 
 
@@ -19,13 +19,13 @@ necessarily have to a be a participant in the transaction. For example, if a wri
   \item \texttt{started}: transactions and participants exist but nothing has been executed yet
   \item \texttt{commit}: decision has been made to commit
   \item \texttt{aborted}: decision has been made to abort
-  \item \texttt{done}: every participant node has akcnowledged the decision
+  \item \texttt{done}: every participant node has acknowledged the decision
 \end{enumerate}
 
 Every local transaction on every node is run with the isolation level \texttt{READ COMMITTED}. Since PostgreSQL is used, \texttt{READ UNCOMMITTED} does not exist, but dirty reads are still not permitted as a row changed by a prepared yet 
 uncommitted transaction is still invisible to other transactions until \texttt{COMMIT PREPARE} executes and is acknowledged. This also results in fewer transactions resulting in an abortion, as using 
 \texttt{REPEATABLE READ} or \texttt{SERIALIZABLE} as the isolation level may result in serialization failure, which would cause a participant node to respond with NO. Since \texttt{READ COMMITTED} waits for the row 
-lock to drop and reads the latest commit before continuing, this isolation levels strikes a balance between safe, ACID-compliant transactions and efficiency.
+lock to drop and reads the latest commit before continuing, this isolation level strikes a balance between safe, ACID-compliant transactions and efficiency.
 
 \begin{table}[htbp]
 \centering
@@ -67,13 +67,13 @@ Figure~\ref{fig:2pc} depicts the succeeding steps of the algorithm used to imple
   \item $N$ logs the \texttt{gid} as \texttt{started} with the active participant nodes.
   \item For phase 1, each active participant node is sent a \texttt{PREPARE} request from $N$ containing the \texttt{gid} and the write in the order of C, A, and B. \texttt{PREPARE TRANSACTION} allows for the write to remain durable locally while both maintaining the row lock and remaining uncommitted.
   \item If at any time a node reports that it is not ready to perform a write or cannot acquire its row lock and responds with NO, the transaction is immediately aborted. The use of a fixed order prevents deadlocks.
-  \item If a transaction is aborted, $N$ logs \texttt{gid} as \texttt{aborted} and every participant that responded with YES rollbacks the query locally, then sends an \texttt{ACK}. After it recieves \texttt{ACK} from all participants, \texttt{gid} is logged as \texttt{done}, failure is reported to the user, followed by termination.
+  \item If a transaction is aborted, $N$ logs \texttt{gid} as \texttt{aborted} and every participant that responded with YES rollbacks the query locally, then sends an \texttt{ACK}. After it receives \texttt{ACK} from all participants, \texttt{gid} is logged as \texttt{done}, failure is reported to the user, followed by termination.
   \item Otherwise, if every participant node responds with YES, then \texttt{gid} is logged as \texttt{commit}, meaning the transaction can push through across all participants.
-  \item For phase 2, each active participant node is sent a \texttt{COMMIT} request from $N$ containing \texttt{gid} and runs \texttt{COMMIT PREPARED}, which releases locks and makes changes visible. After every particpant node sends \texttt{ACK}, $N$ logs \texttt{gid} as \texttt{done}.
+  \item For phase 2, each active participant node is sent a \texttt{COMMIT} request from $N$ containing \texttt{gid} and runs \texttt{COMMIT PREPARED}, which releases locks and makes changes visible. After every participant node sends \texttt{ACK}, $N$ logs \texttt{gid} as \texttt{done}.
 \end{enumerate}
 
-After a sucessful write operation through the 2-phase commit system, the data is succesfully replicated across all participant nodes, ensuring concurrency. With regards to data transpraency, users send every query to any node through the same API and never name a fragment or replica. Additionally, the replication 
-across all nodes ensures that the use of nodes and fragmentation is succesfully abstracted from the user.
+After a successful write operation through the 2-phase commit system, the data is successfully replicated across all participant nodes, ensuring concurrency. With regards to data transparency, users send every query to any node through the same API and never name a fragment or replica. Additionally, the replication 
+across all nodes ensures that the use of nodes and fragmentation is successfully abstracted from the user.
 
 \subsection{Methodology}
 \label{subsec:concurrency-method}
@@ -102,7 +102,7 @@ Additionally, $r_A$ is a row in $A$'s fragment, $r_B$ is a row in $B$'s fragment
 \item $R3$'s equivalent test in the codebase is \texttt{TestCoordinate\allowbreak Writes}.
 \end{itemize}
 
-The exact test scripts for these tests can be found in Appendix~\ref{lst:concurrency_script}.
+The exact test scripts for these tests can be found in Listing~\ref{lst:concurrency_script}.
 
 \subsubsection{Validation and Results}
 \label{subsubsec:concurrency_results}
@@ -120,7 +120,7 @@ proves the system's use of the \texttt{READ COMMITTED} isolation level that prev
 \paragraph{Concurrent Writes}
 \label{para:concur_writes}
 Multiple transactions attempted to update the same row across different nodes simultaneously, and the test confirms that the 2-phase commit system correctly serializes 
-the writes. When lock contention occured, the second writer either waited for the first to finish (following \texttt{READ COMMITTED}) or aborted due to a lock timeout. In all 
+the writes. When lock contention occurred, the second writer either waited for the first to finish (following \texttt{READ COMMITTED}) or aborted due to a lock timeout. In all 
 executions, the final state on every node was verified to be identical.
 
 All test cases for concurrency pass, and so the results confirm that the 2-phase commit strategy implemented does its job and remains ACID-compliant. Additional auxiliary unit and integration tests for the DDBMS may be found in the repository, along with the code for the tests explicitly listed here.

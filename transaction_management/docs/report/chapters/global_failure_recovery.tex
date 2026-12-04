@@ -12,7 +12,7 @@ In the event that a node were to crash, it could disrupt its database and its co
 \paragraph{Coordinator crash}
 \label{para:coordinator_recovery}
 
-If the coordinator crashes in the middle of a transaction, it will go through every transaction in its log that is not \texttt{done}. Depending on the state of the unfinished transaction in the log, the coordinator will choose to make a decision and contact all the logged participants in the transaction. The actions that the coordinator takes depend on the logged state of the transaction. If the state is \texttt{started}, as no decision was made and the coordinator does not have access to the votes of the participants, the coordinator logs \texttt{abort} and tells all participants to abort the transaction. If it is either \texttt{abort} or \texttt{commit}, the coordinator resends the decision and tells the participants to apply the decision.
+If the coordinator crashes in the middle of a transaction, it will go through every single transaction in its log that is not \texttt{done}. Depending on the state of the unfinished transaction in the log, the coordinator will choose to make a decision and contact all the logged participants in the transaction. The actions that the coordinator takes depend on the logged state of the transaction. If the state is \texttt{started}, as no decision was made and the coordinator does not have access to the votes of the participants, the coordinator logs \texttt{abort} and tells all participants to abort the transaction. If it is either \texttt{abort} or \texttt{commit}, the coordinator resends the decision and tells the participants to apply the decision.
 
 A diagram for this whole procedure is shown in Figure~\ref{fig:coordinator_recovery}.
 
@@ -65,7 +65,7 @@ The experiments for the recovery are run in the same manner as the ones in (Sect
 
 Each case ends by recovering every node and releasing all the locks taken. A background client runs at the same time, and keeps writing to other rows on every available node. This ensures that the failures happen while concurrent transactions are executing.
 
-The exact test scripts used to simulate the following test cases can be found in Appendix~\ref{lst:recovery_script} while the script used to simulate crash and recovery can be found in Appendix~\ref{lst:crash_script}.
+The exact test scripts used to simulate the following test cases can be found in Listing~\ref{lst:recovery_script} while the script used to simulate crash and recovery can be found in Listing~\ref{lst:crash_script}.
 
 Table~\ref{tab:test_cases} details relevant test cases, where $r_A$ is a row in $A$'s fragment, while $r_B$ is a row in $B$'s fragment.
 

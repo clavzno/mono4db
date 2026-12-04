@@ -29,26 +29,15 @@ Only five of the original dataset's columns are kept in the database: the stop i
 To help inform the data warehousing stage, we first profiled the entire database via EDA.
 
 \subsubsection{Null values}
-The arrival and departure time columns contains null values. Specifically, the first stop of a service will typically have a null value in its arrival time, as there's no station that the train arrives from. The last stop of a service will also typically have a null value in its departure time, for the same reason. These nulls are not missing data, but part of describing the structure of a service, so the ETL pipeline keeps these nulls as they are. It is always either the arrival or departure time that has a null value, and never both.
+The arrival and departure time columns contain null values. Specifically, the first stop of a service will typically have a null value in its arrival time, as there's no station that the train arrives from. The last stop of a service will also typically have a null value in its departure time, for the same reason. These nulls are not missing data, but part of describing the structure of a service, so the ETL pipeline keeps these nulls as they are. It is always either the arrival or departure time that has a null value, and never both.
 
 \subsubsection{Cancelled stops}
 Despite being cancelled, a cancelled stop still has an arrival and departure time, based on what was initially planned. A cancelled stop does not have null values, unless there was no arrival or departure planned (such as at the start or end of the service). The only column with definite information on cancelled stops is the cancelled flags. In consideration of the scope of the project, these were not kept. As a result, cancelled stops look the same as a served stop, which considering the scope of the application is acceptable as there are no reports on cancellations.
 
-\subsubsection{Null time columns mid-route}
-
-In the loaded 30-minute window (November 1 2025, 10:00AM to 10:30AM), the stop table has 48312 null arrivals and 48328 null departures across 48300 services. A total of 46 stops contain null values on either the arrival time or departure time (never both) despite not being the earliest or last stop in the service. 
-
-From the 46, 12 of them contained null values in their arrival time, while 34 of them contained null values in their departure time. There is no stop with null values on both arrival and departure time. These stops are not consistent with the rest of the dataset, and the possible reasoning found upon inspecting the services where these occured is that these services either: 
-\begin{enumerate}
-    \item Changed train ID mid-service. This is more common in the stops with null departure times. In these stops, another stop follows with the same arrival time as the stop with the null departure time, but with a different train ID.
-    \item Unplanned stops. The larger Dutch railway dataset contains information showing where stops were expected to stop at, and some of the stops in the windowed data used in the application would have unplanned stops in the service.
-    \item Unfinished data. Some stops contained null values but had a seemingly consistent service despite that. No proven conclusion can be found on why these stops had null timestamps, but it is possible that the recording of the time of these stops were simply never made.
-\end{enumerate}
-
 \subsection{Intended Use and Users}
 \label{subsec:usage_users}
 
-The warehouse is designed for three kinds of operations. It is designed to look up routes and their stops, creating new routes, and recording the arrival and departure times of the stops of a route. Additionally, it needs to maintain operation even when one of the three nodes are down.
+The warehouse is designed for three kinds of operations. It is designed to look up routes and their stops, creating new routes, and recording the arrival and departure times of the stops of a route. Additionally, it needs to maintain operation even when one of the three nodes is down.
 
 These operations serve three groups of users.
 \begin{enumerate}

@@ -39,10 +39,10 @@ The run \texttt{dutch\_railway\_etl} runs three stages (extract, transform, load
 
 The design choices and architecture of this distributed database management system is adapted from the works of Silberschatz et al.\cite{silberschatz2020database}, and of Garcia-Molina et al \cite{garcia2002database}. The distributed database management system's architecture is composed of 3 nodes, A, B, and C, each with a respective database and web application loaded into them, as seen in Figure~\ref{fig:ddbms_arch}.
 Each node also has their own individual network, along with their own volume to ensure that nodes can work independently. However, all nodes are also connected through an internode network that facilitates communication between nodes via Remote Procedure Calls over HTTP with JSON payloads. 
-Additionally, each node's respective database also featuers full central node replication, a 2-phase commit system, crash recovery, catch-up replication, and their respective logs. The specific implementation of these features is further detailed in Sections~\ref{sec:concurrency_control} and \ref{sec:global_failure_recovery}.
+Additionally, each node's respective database also features full central node replication, a 2-phase commit system, crash recovery, catch-up replication, and their respective logs. The specific implementation of these features is further detailed in Sections~\ref{sec:concurrency_control} and \ref{sec:global_failure_recovery}.
 
-The nodes are first set up with a configuration denoting their node ID, respective URL, port, and database. The database's schema is homogenous across all nodes in order to ensure that concurrency and the data in general remain consistent. 
-Node \texttt{C} acts the central node of the system, while nodes A and B are assigned as leaf nodes. The system utilizes a hybrid of multi-master and master-slave node architecture, as any node can coordinate the 2-phase commit process, but the central node C still acts as a master for full data replication.
+The nodes are first set up with a configuration denoting their node ID, respective URL, port, and database. The database's schema is homogeneous across all nodes in order to ensure that concurrency and the data in general remain consistent. 
+Node \texttt{C} acts as the central node of the system, while nodes A and B are assigned as leaf nodes. The system utilizes a hybrid of multi-master and master-slave node architecture, as any node can coordinate the 2-phase commit process, but the central node C still acts as a master for full data replication.
 
 Bootstrapping determines where the data across the leaf nodes is split based on a computed boundary station code denoted as S\textsubscript{0}, which is the row-weighted median station code according to byte order, while idBase ensures that nodes don't generate the same \sql{stop\_id} without coordinating it first, preventing primary key collisions.
 After the central node is loaded with the database during bootstrapping, the data is also horizontally fragmented according to S\textsubscript{0}, where rows with \sql{station\_code} < S\textsubscript{0} are taken by node A, while rows with \sql{station\_code} >= S\textsubscript{0} are taken by node B. The computed boundary station code ensures that the rows are fairly balanced, with each 
@@ -55,7 +55,6 @@ Additionally, metadata such as the database's row count is sent out to all nodes
 After the nodes are properly set-up, bootstrapped, and running, they are ready to process queries. An important aspect of a distributed database management system is its update and recovery mechanisms. This is extremely important when the goal is to create a concurrent system that ensures data is consistent, available, and accurate across 
 multiple nodes to every user, especially in the event of node failure or aborted transactions. Additionally, they ensure that the DDBMS follows the ACID properties, guaranteeing atomicity, consistency, isolation, and durability. 
 The implementation of concurrency control and consistency across updates in the DDBMS primarily uses the 2-phase commit, where a transaction only executes and commits if all the participant nodes say yes to the transaction. If any participant node responds with no, whether it's due to being in recovery or another reason, the transaction is immediately aborted and the error is logged. 
-As for the implementation of the global failure recovery system, the DDBMS utilizes (add here)
 
 
 Both mechanisms are explained further in-depth in the following sections.
@@ -73,7 +72,7 @@ its own unique \sql{stop\_id}.
 \paragraph{READ}
 \label{para:read}
 The \texttt{READ} operation allows for the web application to read the contents of the database and display them to the user. This includes a paged list of every route in the database, 
-as well as each route's stops and their respective attributes such as arrival and departure time. Unlike the \texttt{CREATE} and \texttt{UDPATE} operations, the \texttt{READ} 
+as well as each route's stops and their respective attributes such as arrival and departure time. Unlike the \texttt{CREATE} and \texttt{UPDATE} operations, the \texttt{READ} 
 operations do not necessitate a 2-phase commit system, since they do not actually change the database.
  
 \paragraph{UPDATE}

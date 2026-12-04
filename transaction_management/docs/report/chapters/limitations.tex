@@ -40,19 +40,19 @@ Finally, the Railway deployment uses three separate public URLs instead of a sin
 The project implements two-phase commit (2PC), where a coordinator holds its locks after preparing a transaction until it receives a commit or abort instruction from the coordinator. If the coordinator becomes unreachable, conflicting writes may be blocked. If a participant cannot acquire the required lock within five seconds, then the new transaction is aborted. This was observed in recovery test X2 in Section~\ref{sec:global_failure_recovery}.
 
 % on exclusive locks
-When a stop write proceeds while a leaf node is unavailable, the source takes an exclusive lock on the log created to preserve the order of its entries. This limits concurrent writes on the logging node since only one transaction can append to the log at a time. The Make Route page is stricter in terms of availability. Central and all leaf nodes that owns a stop in the batch transaction needs to be ready before it can proceed.
+When a stop write proceeds while a leaf node is unavailable, the source takes an exclusive lock on the log created to preserve the order of its entries. This limits concurrent writes on the logging node since only one transaction can append to the log at a time. The Make Route page is stricter in terms of availability. Central and all leaf nodes that own a stop in the batch transaction need to be ready before it can proceed.
 
 % may be inconsistent temporarily
 Participants in the distributed database apply commit decisions separately, so different nodes can briefly show different versions of the same stop. Moreover, this relies on a JSON response from the backend, so the frontend may be delayed until the user decides to refresh. When route information is retrieved from both leaves, changes may occur between the two read operations, and not a single cluster-wide snapshot. 
 
 % lowk performance
-The concurrency test show the correctness of transactions rather than the performance of the system under a large number of continuous requests. 
+The concurrency test shows the correctness of transactions rather than the performance of the system under a large number of continuous requests. 
 
 % Recovery strategy
 \subsection{Recovery}
 
 % coordinator recovery
-Recovery depends on the persisted metadata, transaction decisions, and replication logs. If a node coordinating a transaction carhes, it checks its \texttt{twopc\_log} once it becomes available. This log contains the global transaction identifier, its participants, and its recorded state. The coordinator resends the recorded commit or abort decision until all participants acknowledge it. If no decision was recorded, the transaction is aborted. So if the database volume is lost, the normal restart procedure cannot recreate the missing data or restore the fragment on its own.
+Recovery depends on the persisted metadata, transaction decisions, and replication logs. If a node coordinating a transaction crashes, it checks its \texttt{twopc\_log} once it becomes available. This log contains the global transaction identifier, its participants, and its recorded state. The coordinator resends the recorded commit or abort decision until all participants acknowledge it. If no decision was recorded, the transaction is aborted. So if the database volume is lost, the normal restart procedure cannot recreate the missing data or restore the fragment on its own.
 
 % in doubt 
 The system implements in-doubt transaction recovery, where a prepared transaction remains in PostgreSQL if a participant crashes before receiving the final decision. When the participant becomes available again, it checks its unresolved transactions, identifies their coordinators using their global transaction identifiers, and requests their decisions. Depending on the decision, the participant executes a \texttt{COMMIT PREPARED} or \texttt{ROLLBACK PREPARED}.

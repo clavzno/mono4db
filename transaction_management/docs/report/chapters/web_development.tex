@@ -7,7 +7,7 @@ The web application was developed using React and Typescript, with Tailwind CSS 
 
 An image of the Railway structure is available in Figure~\ref{fig:railway_deployment}
 
-The frontend is located in the \texttt{frontend} directory, whiel the Go backend is under \texttt{internal}. During local development, Vite forwards the API requests to the Go server. When building the Docker image, Vite builds the frontend and the resulting files are embedded into the Go application. So each node serves the interface and the backend individually, without running a separate frontend server.
+The frontend is located in the \texttt{frontend} directory, while the Go backend is under \texttt{internal}. During local development, Vite forwards the API requests to the Go server. When building the Docker image, Vite builds the frontend and the resulting files are embedded into the Go application. So each node serves the interface and the backend individually, without running a separate frontend server.
 
 \subsection{User Workflows}
 
@@ -37,7 +37,7 @@ Route information is retrieved from the backend when the page opens or the user 
 
 \subsection{Integration with the DDBMS}
 
-The Go backend handles database operations and communication between nodes through the packages under \texttt{/internal}. Users can access any of the three web applications without needin to know where a particular step is stored.
+The Go backend handles database operations and communication between nodes through the packages under \texttt{/internal}. Users can access any of the three web applications without needing to know where a particular step is stored.
 
 Route retrieval, creation, and timestamp updates make use of the distributed database mechanisms discussed in Sections~\ref{sec:ddb_design} and~\ref{sec:concurrency_control}.
 
