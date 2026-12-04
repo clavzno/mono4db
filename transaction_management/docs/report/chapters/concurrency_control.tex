@@ -121,4 +121,4 @@ Multiple transactions attempted to update the same row across different nodes si
 the writes. When lock contention occured, the second writer either waited for the first to finish (following \texttt{READ COMMITTED}) or aborted due to a lock timeout. In all 
 executions, the final state on every node was verified to be identical.
 
-All test cases for concurrency pass, and so the results confirm that the 2-phase commit strategy implemented does its job and remains ACID-compliant. Additional auxiliary unit and integration tests for the DDBMS may be found in the repository.
+All test cases for concurrency pass, and so the results confirm that the 2-phase commit strategy implemented does its job and remains ACID-compliant. Additional auxiliary unit and integration tests for the DDBMS may be found in the repository, along with the code for the tests explicitly listed here.
