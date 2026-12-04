@@ -142,7 +142,7 @@ A test script run on the Docker host is used to simulate the failures. Each case
 \subsubsection{Test Cases}
 \label{subsubsec:recovery_test_cases}
 
-Table~\ref{tab:test_cases} details all test cases, where $r_A$ is a row in $A$'s fragment, while $r_B$ is a row in $B$'s fragment.
+Table~\ref{tab:test_cases} details relevant test cases, where $r_A$ is a row in $A$'s fragment, while $r_B$ is a row in $B$'s fragment.
 
 
 
@@ -172,17 +172,17 @@ Table~\ref{tab:test_cases} shows the result of each test case, and all the test 
         R1 &
         Read $r_A$ at $A$, $B$ and $C$ at the same time. &
         All three return the same value, and none waits. &
-        Read tests passed. \\
+        \texttt{TestCase1ConcurrentReadsSameRow} passed (24 concurrent readers). \\
         \addlinespace
         R2 &
-        Update $r_A$ at $A$ with \texttt{hold\_ms=3000}. During the hold, read $r_A$ at $B$ and $C$. Read it again after the write returns. &
+        Update $r_A$ at $A$ with \texttt{hold\_ms=3000}. During the hold, read $r_A$ at $B$ and $C$.. &
         Reads during the hold return the old value without waiting. Reads after it return the new value. &
-        Write-hold and non-blocking-read tests passed. \\
+        \texttt{TestPreparedRowsBlockWritersNotReaders} passed.\\
         \addlinespace
         R3 &
         Update $r_A$ at $A$ and at $B$ at the same time, each with \texttt{hold\_ms=3000}. &
         The second write waits for the first and then commits, about 3\,s later, or it reports an abort from the lock timeout. $C$ and $A$ both hold the value of the last write that committed. &
-        Second-writer and lock-timeout tests passed. \\
+        \texttt{TestCoordinateWrites passed.\\
         \addlinespace
         F1a &
         Crash $C$. Insert a row and update $r_A$ at $A$. &
