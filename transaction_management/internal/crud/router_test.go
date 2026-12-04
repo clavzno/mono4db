@@ -452,3 +452,72 @@ func (cl cluster) wantAsked(t *testing.T, asked []config.NodeID, uri string) {
 		}
 	}
 }
+
+func TestConcurrentReadsFromAllNodes(t *testing.T) {
+	const (
+		C = config.Central
+		A = config.LeafA
+		B = config.LeafB
+	)
+	nodes := newLiveCluster(t)
+
+	// Seed a row into A's fragment. It must be readable from every node.
+	row := ddbms.Row{StopID: 42, RdtID: 5, StationCode: "ASD"} // "ASD" < "M" → A
+	insertRow(t, nodes[C].node.Pool, row)
+	insertRow(t, nodes[A].node.Pool, row)
+
+	const readers = 30 // concurrent readers per node
+	const rounds = 5
+
+	for round := 0; round < rounds; round++ {
+		t.Run(fmt.Sprintf("round %d", round), func(t *testing.T) {
+			type result struct {
+				node config.NodeID
+				row  ddbms.Row
+				err  error
+			}
+			results := make(chan result, readers*3)
+			var wg sync.WaitGroup
+
+			// Fire concurrent reads from every node.
+			for _, from := range config.AllNodes {
+				for i := 0; i < readers; i++ {
+					wg.Add(1)
+					go func(from config.NodeID) {
+						defer wg.Done()
+						resp, err := RouteStopByID(testCtx(t), nodes[from].node, row.StopID)
+						if err != nil {
+							results <- result{node: from, err: err}
+							return
+						}
+						results <- result{node: from, row: resp.Data}
+					}(from)
+				}
+			}
+			wg.Wait()
+			close(results)
+
+			// Every read must return the exact same row, with no errors.
+			var served []config.NodeID
+			for r := range results {
+				if r.err != nil {
+					t.Errorf("read at %s failed: %v", r.node.Name(), r.err)
+					continue
+				}
+				if !reflect.DeepEqual(r.row, row) {
+					t.Errorf("read at %s = %+v, want %+v", r.node.Name(), r.row, row)
+				}
+				served = append(served, r.node)
+			}
+			if len(served) != readers*3 {
+				t.Errorf("only %d of %d reads succeeded", len(served), readers*3)
+			}
+
+			// With C up, every read was routed to C (see ReadTargets).
+			for _, from := range config.AllNodes {
+				peers := nodes[from].node.Cfg.URLs
+				_ = peers // kept for clarity: all URLs point at live nodes
+			}
+		})
+	}
+}

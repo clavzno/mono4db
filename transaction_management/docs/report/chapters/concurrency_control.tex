@@ -84,7 +84,7 @@ across all nodes ensures that the use of nodes and fragmentation is succesfully 
 The experiments for the implementation of concurrency are run on a disposable PostgreSQL server that simulates the necessary conditions of the system for each test. The following test cases are simulated:
 \begin{itemize}
     \item \textbf{Concurrent reads.} The same row is read by nodes \texttt{A}, \texttt{B}, and \texttt{C} concurrently.
-    \item \textbf{Concurrent write and read.} A row is updated at node \texttt{A} with \texttt{hold\_ms=3000}. During the hold, the same row is read at nodes \texttt{B} and \texttt{C}, then again after the write returns.
+    \item \textbf{Concurrent write and read.} A row is updated at node \texttt{A} with \texttt{hold\_ms=3000}. During the hold, the same row is read at nodes \texttt{B} and \texttt{C}.
     \item \textbf{Concurrent writes.} A row is updated at nodes \texttt{A} and \texttt{B} at the same time, each with a \texttt{hold\_ms=3000}
 \end{itemize}
 
@@ -93,6 +93,32 @@ A test script run on the Docker host is used to simulate the scenarios. Each cas
 
 \subsubsection{Test Cases}
 \label{subsubsec:concurrency_test_cases}
-Table~\ref{tab:test_cases} details all test cases, where tests with ID $R1$, $R2$, and $R3$ are the test cases pertaining to concurrency. $r_A$ is a row in $A$'s fragment, $r_B$ is a row in $B$'s fragment, and $r_C$ is a row in $C$'s fragment.
+Table~\ref{tab:test_cases} details relevant test cases, where tests with ID $R1$, $R2$, and $R3$ are the test cases corresponding to concurrent reads, concurrent write and read, and concurrent writes, respectively. 
+Additionally, $r_A$ is a row in $A$'s fragment, $r_B$ is a row in $B$'s fragment, and $r_C$ is a row in $C$'s fragment.
 
+\begin{itemize}
+\item $R1$'s equivalent test in the codebase is \texttt{TestCase1ConcurrentReadsSameRow}.
+\item $R2$'s equivalent test in the codebase is \texttt{TestPreparedRowsBlockWritersNotReaders}.
+\item $R3$'s equivalent test in the codebase is \text{TestCoordinateWrites}.
+\end{itemize}
 
+\subsubsection{Validation and Results}
+\label{subsubsec:concurrency_results}
+
+\paragraph{Concurrent Reads}
+\label{para:concur_reads}
+The test fires 24 concurrent readers across all 3 nodes, and every request returned 200 OK with identical data in a short timeframe. Local reads were served instantly 
+while remote nodes read from the central node or the respective owner leaf if \texttt{C} was down. Additional consistency checks post-test also confirm no dirty reads and unreleased locks.
+
+\paragraph{Concurrent Reads and Writes}
+\label{para:concur_reads_writes}
+A write was prepared and held open (to simulate a long transaction) while concurrent reads were issued to the same row. The reads returned the previous committed value without waiting. This 
+proves the system's use of the \texttt{READ COMMITTED} isolation level that prevents readers from being blocked by uncommitted writes.
+
+\paragraph{Concurrent Writes}
+\label{para:concur_writes}
+Multiple transactions attempted to update the same row across different nodes simultaneously, and the test confirms that the 2-phase commit system correctly serializes 
+the writes. When lock contention occured, the second writer either waited for the first to finish (following \texttt{READ COMMITTED}) or aborted due to a lock timeout. In all 
+executions, the final state on every node was verified to be identical.
+
+All test cases for concurrency pass, and so the results confirm that the 2-phase commit strategy implemented does its job and remains ACID-compliant. Additional auxiliary unit and integration tests for the DDBMS may be found in the repository, along with the code for the tests explicitly listed here.
