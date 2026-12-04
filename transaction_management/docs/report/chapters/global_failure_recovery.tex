@@ -14,26 +14,14 @@ In the event that a node were to crash, it could disrupt its database and its co
 
 If the coordinator crashes in the middle of a transaction, it will go through every transaction in its log that is not \texttt{done}. Depending on the state of the unfinished transaction in the log, the coordinator will choose to make a decision and contact all the logged participants in the transaction. The actions that the coordinator takes depend on the logged state of the transaction. If the state is \texttt{started}, as no decision was made and the coordinator does not have access to the votes of the participants, the coordinator logs \texttt{abort} and tells all participants to abort the transaction. If it is either \texttt{abort} or \texttt{commit}, the coordinator resends the decision and tells the participants to apply the decision.
 
-\begin{figure}[t]
-\centering
-\includegraphics[width=\columnwidth]{figures/2pc_coordinator_recovery.png}
-\caption{Coordinator Recovery Algorithm}
-\Description{The algorithm used by the coordinator if it crashes mid-transaction.}
-\label{fig:coordinator_recovery}
-\end{figure}
+A diagram for this whole procedure is shown in Figure~\ref{fig:coordinator_recovery}.
 
 \paragraph{Participant crash}
 \label{para:participant_recovery}
 
 If a participant crashes in the middle of a transaction, every transaction that the participant voted \texttt{YES} on and prepared but did not commit is considered to be in the \textit{in-doubt} state. For each such transaction, the participant traces back the coordinator through the transaction identifier, as every identifier starts with the coordinator's name. The participant then requests the decision that the coordinator made, and acts accordingly. It rolls back the changes if the decision was to abort, and commits the changes if the decision was to commit. If there was no decision yet, the participant waits to receive the coordinator's decision. If the coordinator holds no record of the transaction, the participant aborts. If the participant is unable to reach the coordinator, it keeps the transaction prepared and retries periodically.
 
-\begin{figure}[t]
-\centering
-\includegraphics[width=\columnwidth]{figures/2pc_participant_recovery.png}
-\caption{Participant Recovery Algorithm}
-\Description{The algorithm used by the participant if it crashes mid-transaction.}
-\label{fig:participant_recovery}
-\end{figure}
+A diagram for this whole procedure is shown in Figure~\ref{fig:participant_recovery}.
 
 
 \subsubsection{Catch-up Replication}
@@ -57,67 +45,9 @@ For each of its sources, the node uses the value in its \texttt{replication\_pos
 
 Whenever a node pulls from a source, the request informs the source of the last log entry applied. The source treats this as an acknowledgement and deletes the log entries up to and including the latest log entry the node applied.
 
-\begin{figure}[t]
-\centering
-\includegraphics[width=\columnwidth]{figures/catchup_recovery.png}
-\caption{Catchup Recovery Algorithm}
-\Description{The algorithm used by nodes to recover and maintain consistency after a crash.}
-\label{fig:catchup_recovery}
-\end{figure}
-
-\subsubsection{Facilities Summary}
-\label{subsubsec:recovery_facilities}
+A diagram for this whole procedure is shown in Figure~\ref{fig:catchup_recovery}.
 
 Table~\ref{tab:recovery_facilities} summarizes the facilities built to support recovery, and where each one is implemented.
-
-\begin{table*}[t]
-    \centering
-    \small
-    \caption{Facilities built to support recovery}
-    \Description{Recovery facilities, what each one does, and the file and function that implement it.}
-    \label{tab:recovery_facilities}
-    \begin{tabular}{>{\raggedright\arraybackslash}p{0.14\textwidth} >{\raggedright\arraybackslash}p{0.44\textwidth} >{\raggedright\arraybackslash}p{0.33\textwidth}}
-        \toprule
-        \textbf{Facility} & \textbf{Purpose} & \textbf{Where} \\
-        \midrule
-        Restart Procedure &
-        Restarts the node following the correct procedure: finishing unfinished transactions in the coordinator log $\rightarrow$ fixing any in-doubt transactions $\rightarrow$ catching up $\rightarrow$ reporting healthy. &
-        \texttt{internal/\allowbreak server/\allowbreak startup.go} : \texttt{Server.Run} \\
-        \addlinespace
-        Status Check &
-        Allows participants to ask the coordinator for the decision. &
-        \texttt{internal/\allowbreak ddbms/\allowbreak recovery/\allowbreak status.go} : \texttt{HandleStatus} \newline
-        \texttt{internal/\allowbreak ddbms/\allowbreak recovery/\allowbreak indoubt.go} : \texttt{askStatus} \\
-        \addlinespace
-        Coordinator Log &
-        Records each transaction where the node was the coordinator, with its \texttt{gid}, participants, and state. &
-        \texttt{db/\allowbreak schema.sql} : \texttt{twopc\_log} \newline
-        \texttt{internal/\allowbreak ddbms/\allowbreak twopc/\allowbreak coordinator.go} : \texttt{logStarted}, \texttt{SetState} \\
-        \addlinespace
-        In-doubt Resolution &
-        Resolves prepared transactions by asking the transaction's coordinator for the final decision, and retries every 5\,s if it is unreachable. &
-        \texttt{internal/\allowbreak ddbms/\allowbreak recovery/\allowbreak indoubt.go} : \texttt{ResolveInDoubt} to get the decision, \texttt{RetryInDoubt} to retry getting coordinator answers \\
-        \addlinespace
-        Coordinator Recovery &
-        Finishes every log entry that is not \texttt{done}, using the logged participants. &
-        \texttt{internal/\allowbreak ddbms/\allowbreak recovery/\allowbreak coordinator.go} : \texttt{LoadPending} to get the pending transactions, \texttt{RecoverCoordinator} to finish them \\
-        \addlinespace
-        Replication Log &
-        Stores the row images that a down node missed, in the same local transaction as the data change. &
-        \texttt{db/\allowbreak schema.sql} : \texttt{replication\_log} \newline
-        \texttt{internal/\allowbreak ddbms/\allowbreak replication/\allowbreak log.go} : \texttt{LogForDown} \\
-        \addlinespace
-        Replication Position &
-        Stores the sequence number of the last entry the node received from its source, which lets the node tell which transactions it still needs to apply during catch-up. &
-        \texttt{db/\allowbreak schema.sql} : \texttt{replication\_position} \newline
-        \texttt{internal/\allowbreak ddbms/\allowbreak replication/\allowbreak puller.go} : \texttt{ApplyEntry}, where the position is updated \\
-        \addlinespace
-        Puller &
-        Fetches the missing entries in pages, applies them, and keeps pulling periodically afterwards. &
-        \texttt{internal/\allowbreak ddbms/\allowbreak replication/\allowbreak puller.go} : \texttt{CatchUp}, \texttt{PullFrom}, \texttt{Puller.Run} \\
-        \bottomrule
-    \end{tabular}
-\end{table*}
 
 \subsection{Methodology}
 \label{subsec:recovery_method}
