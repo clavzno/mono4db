@@ -145,10 +145,18 @@
 % 
 %   Then mark it after \item
 % ]
-During the conduct of this hands-on activity, we used Claude Opus 5.5 to assist with the following tasks. The full prompts are in \texttt{dutch\_railway-docs/prompts/} of our repository.
+During the conduct of this hands-on activity, we used Claude Opus 5.5 (*) and ChatGPT 6.2 Sol (**) to assist with the following tasks. The full prompts are in \texttt{transaction\_management/prompts/} of our repository.
 \begin{itemize}
-  \item \LaTeX~formatting and ACM template formatting.
+  \item \LaTeX~formatting and ACM template formatting. (*)
   \textbf{Sample prompt}: \emph{Our report uses the ACM \texttt{acmart} class with the \texttt{sigconf} option (see \texttt{paper.tex}). Please reformat every table in \texttt{paper.tex} and \texttt{chapters/*.tex} so they follow the ACM template: use \texttt{booktabs} rules and no vertical lines; put the caption above the table, and give each table a label and a description for accessibility; make tables fit the column, using \texttt{table*} only when a table cannot fit in one column; and right-align numbers with thousands separators. Do not change any numbers or wording inside the tables. When you're done, list each table you changed and what you changed, and point out any table you weren't sure about.}
+  \item Evaluation of frontend technologies and alternatives. (**)
+  \textbf{Sample prompt}: \emph{Based on the project specifications and current codebase, what are the alternatives to Next.js? Can we use Vite instead?}
+  \item Development environment configuration and database access using Go, Vite, Docker, and PowerShell. (**)
+  \textbf{Sample prompt}: \emph{How can I configure the existing Go backend to serve the React + Vite frontend? Recommend Vite proxy, static asset embedding, and Docker build configurations without changing the DDBMS implementation.}
+  \item Understanding frontend styling, data visualization, and integration with existing backend endpoints. (**)
+  \textbf{Sample prompt}: \emph{How do I connect the frontend to the existing backend queries? Explain the steps without generating code.}
+  \item Cloud deployment and service configuration using Railway. (**)
+  \textbf{Sample prompt}: \emph{Give me the steps on how to deploy the six services (3 Postgres, 3 \texttt{mono4db/transaction\_management}) on the Railway UI as if I don't know anything about it. Tell me how to use Railway's Shared Variables.}
 \end{itemize}
 
 Statement of Accountability. By submitting this report, we explicitly affirm the following:
@@ -215,7 +223,7 @@ Optimized query for report 3 &
 Test implementation \\
 \addlinespace[4pt]
 \textbf{Report} & 
-Wrote Application Development section in \ref{sec:olap_application} & 
+Wrote \ref{sec:web_development}, \ref{sec:limitations}, and \ref{sec:conclusion} & 
 Wrote \ref{sec:data_warehouse} and \ref{sec:qpo} &
 Wrote sections 4.1 through 4.4 in \ref{sec:olap_application}  & 
 Wrote \ref{sec:introduction} and \ref{sec:etl_script} \\
