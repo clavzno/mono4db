@@ -5,6 +5,8 @@
 
 The web application was developed using React and Typescript, with Tailwind CSS for styling and Vite for building the frontend. 
 
+An image of the Railway structure is available in Figure~\ref{fig:railway_deployment}
+
 The frontend is located in the \texttt{frontend} directory, whiel the Go backend is under \texttt{internal}. During local development, Vite forwards the API requests to the Go server. When building the Docker image, Vite builds the frontend and the resulting files are embedded into the Go application. So each node serves the interface and the backend individually, without running a separate frontend server.
 
 \subsection{User Workflows}
