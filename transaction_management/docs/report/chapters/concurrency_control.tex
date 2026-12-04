@@ -84,7 +84,7 @@ across all nodes ensures that the use of nodes and fragmentation is succesfully 
 The experiments for the implementation of concurrency are run on a disposable PostgreSQL server that simulates the necessary conditions of the system for each test. The following test cases are simulated:
 \begin{itemize}
     \item \textbf{Concurrent reads.} The same row is read by nodes \texttt{A}, \texttt{B}, and \texttt{C} concurrently.
-    \item \textbf{Concurrent write and read.} A row is updated at node \texttt{A} with \texttt{hold\_ms=3000}. During the hold, the same row is read at nodes \texttt{B} and \texttt{C}.
+    \item \textbf{Concurrent write and read.} A row is updated at node \texttt{A} with \texttt{hold\_ms=3000}. The same row is read from other nodes both before and after the transaction is committed.
     \item \textbf{Concurrent writes.} A row is updated at nodes \texttt{A} and \texttt{B} at the same time, each with a \texttt{hold\_ms=3000}
 \end{itemize}
 
@@ -112,8 +112,8 @@ while remote nodes read from the central node or the respective owner leaf if \t
 
 \paragraph{Concurrent Reads and Writes}
 \label{para:concur_reads_writes}
-A write was prepared and held open (to simulate a long transaction) while concurrent reads were issued to the same row. The reads returned the previous committed value without waiting. This 
-proves the system's use of the \texttt{READ COMMITTED} isolation level that prevents readers from being blocked by uncommitted writes.
+A write was prepared and held open (to simulate a long transaction) while concurrent reads were issued to the same row. The reads returned the previous committed value without waiting. After the transaction was committed, the new reads reflected the new value. This 
+proves the system's use of the \texttt{READ COMMITTED} isolation level that prevents readers from being blocked by uncommitted writes. 
 
 \paragraph{Concurrent Writes}
 \label{para:concur_writes}
