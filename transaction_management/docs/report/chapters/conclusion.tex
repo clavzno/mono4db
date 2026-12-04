@@ -1,3 +1,18 @@
 \section{Conclusion}
 \label{sec:conclusion}
 
+% recap
+The project implemented a homogeneous distributed database with three nodes for a sample of the 2025 Dutch railway dataset. The central PostgreSQL node stores all stop records, and the two leaves each store a horizontal fragment of the dataset. The web application is deployed on Railway and provides the same interface for all three nodes, allowing users to view routes, create routes, and set stop timestamps.
+
+
+% concurrency
+The concurrency tests showed that readers on different nodes returned the same data. Using \texttt{READ COMMITTED}, readers continued to see the previously committed value even when a participant was preparing an update transaction. Row locks were used to handle conflicting writes, where competing writers either waited for the required lock or aborted after a timeout. The final values were consistent across the affected replicas.
+
+% replication
+The system implements two-phase commit (2PC) across available participants. When a required replica was already unavailable during the initial health check, eligible single-stop writes could still proceed, and the missed changes were stored in the replication logs.
+
+% recovery
+The recovery tests showed that both central and leaf nodes were able to retrieve missed updates through catch-up replication. Unfinished transactions were resolved using recorded commit or abort decisions, while transactions without a recorded decision were aborted during coordinator recovery. The reported recovery tests showed successful catch-up and transaction resolution.
+
+% overall
+Overall, the project demonstrates how data fragmentation, replication, concurrency control, and recovery strategies work together to maintain data consistency and availability. Despite the limitations of the implementation, the system was able to support concurrent transactions and recover from node failures under the tested conditions.
