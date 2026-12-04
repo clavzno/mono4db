@@ -6,7 +6,7 @@ these changes are reflected to all users when the site performs its \texttt{READ
 facilitate transactions in a manner that maintains consistency, the DDBMS uses a 2-phase commit system.
 
 \subsection{2-Phase Commit System Design}
-\label{subsec:2pc-system}
+\label{subsec:2pc-design}
 
 When a write transaction is made, it is first treated as a local transaction through a defined \text{localTx} struct, meaning it is only applied 
 to a single node's database and has greater control over the 2-phase commit commands beyond \texttt{COMMIT} and \texttt{ROLLBACK}. For a write query, 
@@ -48,6 +48,8 @@ Affects rows in both fragments, or moves a row between fragments & $\{A, B\}$ & 
 \end{table}
 
 \subsection{2-Phase Commit System Algorithm}
+\label{subsec:2pc-algo}
+
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{figures/2pc.drawio.png}
@@ -74,7 +76,23 @@ After a sucessful write operation through the 2-phase commit system, the data is
 across all nodes ensures that the use of nodes and fragmentation is succesfully abstracted from the user.
 
 \subsection{Methodology}
-In order to ensure that 
+\label{subsec:concurrency-method}
 
-\label{subsec:ddbms-architecture}
+\subsubsection{Experiment Setup}
+\label{subsubsec:concurrency_setup}
+
+The experiments for the implementation of concurrency are run on a disposable PostgreSQL server that simulates the necessary conditions of the system for each test. The following test cases are simulated:
+\begin{itemize}
+    \item \textbf{Concurrent reads.} The same row is read by nodes \texttt{A}, \texttt{B}, and \texttt{C} concurrently.
+    \item \textbf{Concurrent write and read.} A row is updated at node \texttt{A} with \texttt{hold\_ms=3000}. During the hold, the same row is read at nodes \texttt{B} and \texttt{C}, then again after the write returns.
+    \item \textbf{Concurrent writes.} A row is updated at nodes \texttt{A} and \texttt{B} at the same time, each with a \texttt{hold\_ms=3000}
+\end{itemize}
+
+A test script run on the Docker host is used to simulate the scenarios. Each case inserts its own rows during setup, so cases do not interfere with each other.
+
+
+\subsubsection{Test Cases}
+\label{subsubsec:concurrency_test_cases}
+Table~\ref{tab:test_cases} details all test cases, where tests with ID $R1$, $R2$, and $R3$ are the test cases pertaining to concurrency. $r_A$ is a row in $A$'s fragment, $r_B$ is a row in $B$'s fragment, and $r_C$ is a row in $C$'s fragment.
+
 

@@ -123,13 +123,13 @@ Table~\ref{tab:recovery_facilities} summarizes the facilities built to support r
     \end{tabular}
 \end{table*}
 
-\subsection{Method}
+\subsection{Methodology}
 \label{subsec:recovery_method}
 
-\subsubsection{Experiments Setup}
+\subsubsection{Experiment Setup}
 \label{subsubsec:recovery_setup}
 
-The experiments for the recovery are run on the deployed system itself, rather than a simulation. The following failures are simulated:
+The experiments for the recovery are run on a disposable PostgreSQL server that simulates the necessary conditions of the system for each test. The following failures are simulated:
 \begin{itemize}
     \item \textbf{Node crash.} Runs \texttt{docker kill} on a node's web app, and optionally on its database as well. Prepared transactions, \texttt{twopc\_log}, and \texttt{replication\_log} stay in the database.
     \item \textbf{Node recovery.} Restarts the node and waits for a \texttt{200} health check. This runs the restart procedure described in Section~\ref{subsec:recovery_strategy}.
