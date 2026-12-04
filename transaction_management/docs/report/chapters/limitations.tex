@@ -1,12 +1,66 @@
 \section{Limitations}
 \label{sec:limitations}
 
-\begin{itemize}
-    \item Describe the limitations of your current work in terms of the following:
-    \begin{itemize}
-        \item DDB design (homogeneous vs heterogeneous, fragmentation, transparency)
-        \item Concurrent update and replication strategy, including the use of locks and logs
-        \item Recovery strategy
-    \end{itemize}
+% Structure
+% \begin{itemize}
+%     \item Describe the limitations of your current work in terms of the following:
+%     \begin{itemize}
+%         \item DDB design (homogeneous vs heterogeneous, fragmentation, transparency)
+%         \item Concurrent update and replication strategy, including the use of locks and logs
+%         \item Recovery strategy
+%     \end{itemize}
+% \end{itemize}
 
-\end{itemize}
+% DDB design (homogeneous vs heterogeneous, fragmentation, transparency)
+% slide 10
+\subsection{Distributed Database Design}
+
+% homogeneous because they're aware of each other and serves the same software
+First, the implementation is a homogeneous distributed database
+as all three nodes use PostgreSQL and share the same database schema.
+The central node stores the full dataset, while the two leaf nodes
+store separate horizontal fragments. The central node stores the full dataset which the two leaves coordinate. However, the fragmentation boundary was determined at initialization. It does not adjust as more records are added, which can lead to an uneven distribution over time.
+
+% limited to 30 minute snapshot
+Next, there were performance issues introduced in the deployment of the website when the entire dataset was used so it was limited to a 30-minute subset of the original 2025 dataset.
+
+% availability
+In terms of data transparency, the web interface hides which node a user may be on and where individual stops are stored, but whether a request succeeds still depends on node availability. If a node cannot reach central, it needs the other leaf to be available to return a complete route list. This limits data availability since the system cannot retrieve complete route information when one fragment has no accessible copy.
+
+% frontend pagination
+The pagination may also be misleading since it is done on the browser, while the backend still attempts to fetch the full list on load or refresh. So the implementation of this feature was only done to make the viewing experience better for the user, not necessarily better for performance.
+
+Pagination is handled by the browser, while the backend still retrieves the full list on load or refresh. Therefore, pagination may improve the viewing experience, but it's not necessarily better for performance.
+
+% 3 URLs
+Finally, the Railway deployment uses three separate public URLs instead of a single domain. A single domain would need a proxy, which is out of the scope of the study. If one web application at one URL is down, then users must manually switch to another URL to access another node. The project does not implement an automatic failover. 
+
+% Concurrent update and replication strategy, including the use of locks and logs
+\subsection{Concurrent Updates and Replication}
+
+The project implements two-phase commit (2PC), where a coordinator holds its locks after preparing a transaction until it receives a commit or abort instruction from the coordinator. If the coordinator becomes unreachable, conflicting writes may be blocked. If a participant cannot acquire the required lock within five seconds, then the new transaction is aborted. This was observed in recovery test X2 in Section~\ref{sec:global_failure_recovery}.
+
+% on exclusive locks
+When a stop write proceeds while a leaf node is unavailable, the source takes an exclusive lock on the log created to preserve the order of its entries. This limits concurrent writes on the logging node since only one transaction can append to the log at a time. The Make Route page is stricter in terms of availability. Central and all leaf nodes that owns a stop in the batch transaction needs to be ready before it can proceed.
+
+% may be inconsistent temporarily
+Participants in the distributed database apply commit decisions separately, so different nodes can briefly show different versions of the same stop. Moreover, this relies on a JSON response from the backend, so the frontend may be delayed until the user decides to refresh. When route information is retrieved from both leaves, changes may occur between the two read operations, and not a single cluster-wide snapshot. 
+
+% lowk performance
+The concurrency test show the correctness of transactions rather than the performance of the system under a large number of continuous requests. 
+
+% Recovery strategy
+\subsection{Recovery}
+
+% coordinator recovery
+Recovery depends on the persisted metadata, transaction decisions, and replication logs. If a node coordinating a transaction carhes, it checks its \texttt{twopc\_log} once it becomes available. This log contains the global transaction identifier, its participants, and its recorded state. The coordinator resends the recorded commit or abort decision until all participants acknowledge it. If no decision was recorded, the transaction is aborted. So if the database volume is lost, the normal restart procedure cannot recreate the missing data or restore the fragment on its own.
+
+% in doubt 
+The system implements in-doubt transaction recovery, where a prepared transaction remains in PostgreSQL if a participant crashes before receiving the final decision. When the participant becomes available again, it checks its unresolved transactions, identifies their coordinators using their global transaction identifiers, and requests their decisions. Depending on the decision, the participant executes a \texttt{COMMIT PREPARED} or \texttt{ROLLBACK PREPARED}.
+
+However, if the coordinator remains unavailable, the participant cannot resolve the prepared transaction on its own and must continue waiting for the decision.
+
+% catch-up replication
+The system also implements catch-up replication, where changes missed by unavailable nodes are stored in the replication logs. These logs are retained until the recovering node confirms that they have been applied. So longer periods of downtime with ongoing writes may increase the size of the logs and the time needed for recovery. 
+
+The system also does not compare row versions when applying the replication entries. As a result, delayed replication entries may overwrite newer values. 
