@@ -108,7 +108,7 @@ The warehouse enforces the following constraints.
 
 
 The distributed database management system's architecture is composed of 3 nodes, A, B, and C, each with a respective database and web application loaded into them, as seen in Figure~\ref{fig:ddbms_arch}.
-Each node also has their own individual network, along with their own volume to ensure that nodes can work independently. However, all nodes are also connected through an internode network that facilitates communication between nodes. 
+Each node also has their own individual network, along with their own volume to ensure that nodes can work independently. However, all nodes are also connected through an internode network that facilitates communication between nodes via Remote Procedure Calls over HTTP with JSON payloads. 
 Additionally, each node's respective database also featuers full central node replication, a 2-phase commit system, crash recovery, catch-up replication, and their respective logs. The specific implementation of these features is further detailed in Sections~\ref{sec:concurrency_control} and \ref{sec:global_failure_recovery}.
 
 The nodes are first set up with a configuration denoting their node ID, respective URL, port, and database. The database's schema is homogenous across all nodes in order to ensure that concurrency and the data in general remain consistent. 

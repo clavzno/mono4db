@@ -1,32 +1,12 @@
-\section{Discussion and Limitations}
-\label{sec:discussion_limitation}
+\section{Discussion}
+\label{sec:discussion}
 
-\begin{itemize}
-	\item Discussion
-	\begin{itemize}
-		\item Present your findings vis-a-vis the learnings and insights gained from the conduct of your experiments / simulations.
-		\item Focus on two key aspects -- (i) concurrency and update strategy, and (ii) recovery strategy.
-		\begin{itemize}
-			\item What is the importance of distributed databases?
-			\item How do proper isolation levels allow transactions to be executed concurrently?
-			\item Why are data fragmentation and replication necessary? How do these affect data consistency and recovery?
-			\item How do data replication benefit users even when a node fails?
-			\item How is data transparency supported by your data replication and update strategy?
-			\item What facilities need to be in place to support node recovery?
-		\end{itemize}
-		\item Cite relevant references to further support your discussion.
-	\end{itemize}
+The web application handles the Dutch railway dataset, a large dataset made for a railway system that runs for majority of the hours of every single day. The database for this is something that needs to have very good availability, allowing the Dutch railway database be edited and added onto as many times as needed. With a regular database hosted on a single server, the entire database goes down when the server goes down. With a distributed database spanning multiple nodes and databases, even when one goes down the database can still function and be accessed.
 
+Every transaction reads at \texttt{READ COMMITTED}. This ensures that no uncommitted data is ever shown, so if a row contains a prepared but uncommitted transaction, it will be unseen until it is committed. This makes it so that readers will not be blocked by writers (as seen in testcase R2), and dirty reads do not occur. If there will be conflicting writes, they are handled by row locks. The second writer will either wait for the lock, or abort when the 5s lock timeout expires (as seen in testcase R3). 
 
-	% \item Limitations
-	% \begin{itemize}
-	% 	\item Describe the limitations of your current work in terms of the following:
-	% 	\begin{itemize}
-	% 		\item DDB design (homogeneous vs heterogeneous, fragmentation, transparency)
-	% 		\item Concurrent update and replication strategy, including the use of locks and logs
-	% 		\item Recovery strategy
-	% 	\end{itemize}
+Fragmentation is used to split the rows between the two leaf nodes, in a way that the combination of both creates the full database. The central node holds the full database. Therefore among those three nodes, there will always be two nodes that contains any row, ensuring that data will never be unavailable if one node is down.
 
-	% \end{itemize}
+It is imperative that both the leaf nodes combined will always equal to the central node, and if this is violated then that means that the data consistency among the nodes has been affected. \texttt{2PC} is used to ensure that the nodes will always remain consistent, and recovery methods are implemented to ensure data consistency in the event that a node crashes.
 
-\end{itemize}
+The specific facilities that come into play that support node recovery is listed in Table. These facilities come into play when a downed node needs to finish its interrupted transactions and catchup from any missed writes

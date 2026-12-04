@@ -12,30 +12,16 @@ In the event that a node were to crash, it could disrupt its database and its co
 \paragraph{Coordinator crash}
 \label{para:coordinator_recovery}
 
-If the coordinator crashes in the middle of a transaction, it will go through every transaction in its log that is not \texttt{done}. Depending on the state of the unfinished transaction in the log, the coordinator will choose to make a decision and contact all the logged participants in the transaction. If a participant was down at the start of the transaction, it is not contacted, as it never prepared the transaction. The actions that the coordinator takes depend on the logged state of the transaction. If the state is \texttt{started}, as no decision was made and the coordinator does not have access to the votes of the participants, the coordinator logs \texttt{abort} and tells all participants to abort the transaction. If it is either \texttt{abort} or \texttt{commit}, the coordinator resends the decision and tells the participants again to abort the transaction.
+If the coordinator crashes in the middle of a transaction, it will go through every transaction in its log that is not \texttt{done}. Depending on the state of the unfinished transaction in the log, the coordinator will choose to make a decision and contact all the logged participants in the transaction. The actions that the coordinator takes depend on the logged state of the transaction. If the state is \texttt{started}, as no decision was made and the coordinator does not have access to the votes of the participants, the coordinator logs \texttt{abort} and tells all participants to abort the transaction. If it is either \texttt{abort} or \texttt{commit}, the coordinator resends the decision and tells the participants to apply the decision.
 
-Once all the participants respond with an \texttt{ACK}, the coordinator logs the transaction as \texttt{done}.
-
-\begin{figure}[t]
-\centering
-\includegraphics[width=\columnwidth]{figures/2pc_coordinator_recovery.png}
-\caption{Coordinator Recovery Algorithm}
-\Description{The algorithm used by the coordinator if it crashes mid-transaction.}
-\label{fig:coordinator_recovery}
-\end{figure}
+A diagram for this whole procedure is shown in Figure~\ref{fig:coordinator_recovery}.
 
 \paragraph{Participant crash}
 \label{para:participant_recovery}
 
 If a participant crashes in the middle of a transaction, every transaction that the participant voted \texttt{YES} on and prepared but did not commit is considered to be in the \textit{in-doubt} state. For each such transaction, the participant traces back the coordinator through the transaction identifier, as every identifier starts with the coordinator's name. The participant then requests the decision that the coordinator made, and acts accordingly. It rolls back the changes if the decision was to abort, and commits the changes if the decision was to commit. If there was no decision yet, the participant waits to receive the coordinator's decision. If the coordinator holds no record of the transaction, the participant aborts. If the participant is unable to reach the coordinator, it keeps the transaction prepared and retries periodically.
 
-\begin{figure}[t]
-\centering
-\includegraphics[width=\columnwidth]{figures/2pc_participant_recovery.png}
-\caption{Participant Recovery Algorithm}
-\Description{The algorithm used by the participant if it crashes mid-transaction.}
-\label{fig:participant_recovery}
-\end{figure}
+A diagram for this whole procedure is shown in Figure~\ref{fig:participant_recovery}.
 
 
 \subsubsection{Catch-up Replication}
@@ -44,84 +30,24 @@ If a participant crashes in the middle of a transaction, every transaction that 
 \paragraph{When a node is down}
 \label{para:catchup_down}
 
-Even when a single node is down, the rest of the system continues operation, and it is possible for additional transactions to have been made outside of the unfinished ones covered previously. The node will return \texttt{503} until the catch-up is complete, to ensure it is functioning well and in an up-to-date state.
+Even when a single node is down, it is possible for additional transactions to have been made outside of the unfinished ones covered previously. The node will return \texttt{503} until the catch-up is complete, to ensure it is functioning well and in an up-to-date state. Down nodes are left out of a transaction as described in Step 2 of the algorithm (Section~\ref{subsec:2pc-algo}). Recovering nodes are also left out of a transaction, as they return a \texttt{503} upon a health check. If a node passes the health check but goes down before voting, it is counted as a \texttt{NO} vote.
 
-When a node receives a request for a transaction, it first runs a health check on the other nodes participating in the transaction. If there is a down node, it is added to a list and the coordinator proceeds with the transaction but only contacts the active participants. Nodes that are recovering return a \texttt{503} upon a health check, and are thus still considered down. Once the active nodes are known, the coordinator does an availability check. If a node passes the initial health check but goes down before voting, it is counted as a \texttt{NO} vote. The availability check only fails in two cases: if both the central node and the relevant leaf node are down, and if a row has to move from one leaf fragment to another, such as through an update while the central node is down.
-
-The 2PC protocol is run as usual with only the active participating nodes found during the health check. After that, a participating node logs the changes that the down node missed. If the down node was $A$ or $B$, then $C$ holds the log for them, and if it is $C$, then the two leaf nodes hold logs for their respective rows. The node that holds the log for the down node writes to the log before it prepares the transaction. With this, the transaction will be in the log if it was committed, but not if it was aborted.
+After that, a participating node logs the changes that the down node missed. If the down node was $A$ or $B$, then $C$ holds the log for them, and if it is $C$, then the two leaf nodes hold logs for their respective rows. The node that holds the log for the down node writes to the log before it prepares the transaction. With this, the transaction will be in the log if it was committed, but not if it was aborted.
 
 In the log for the down node, rather than keeping the original transaction, the log contains the whole row (or \sql{NULL}, for a delete) after the change as a row image. This ensures that the down node will have the same exact copy. Alongside the row image, a sequence number is included to order the transactions made. This gives the down node an idea of the order the transactions were run, and lets it know which transaction it will start with when catching up.
 
 \paragraph{When a node goes back up}
 \label{para:catchup_up}
 
-Each node has a \texttt{replication\_position} table which stores the sequence number of the last entry it got from its source. For the leaf nodes $A$ and $B$, the source is the central node, whereas for the central node the sources are both of the leaf nodes. First, the node resolves its own coordinator log entries, then its \textit{in-doubt} transactions (Section~\ref{subsubsec:2pc_recovery}), and then it begins to catch up on the transactions that could have occurred while it was down. While the node is catching up, it returns \texttt{503} on health checks, and is still considered a down node. Any transactions that occur while it is in this state are logged for it to catch up on.
+Each node has a \texttt{replication\_position} table which stores the sequence number of the last entry it got from its source. For the leaf nodes $A$ and $B$, the source is the central node, whereas for the central node the sources are both of the leaf nodes. First, the node resolves its own coordinator log entries, then its \textit{in-doubt} transactions (Section~\ref{subsubsec:2pc_recovery}), and then it begins to catch up on the transactions that could have occurred while it was down. Any transactions that occur while it is in this state are logged for it to catch up on.
 
 For each of its sources, the node uses the value in its \texttt{replication\_position} table to identify the last entry it got from that source, and checks for entries that were made after it. For each transaction it needs to catch up on, the node applies the included row image from the log and, in the same transaction, updates its \texttt{replication\_position}. If the node were to go down again, it will still be aware of the transactions handled during the prior catch-up. The node repeats this process until the log from all of its sources returns empty, and then reports healthy. After that, the node keeps checking periodically to pick up entries logged by a coordinator that checked its health just as it came back.
 
-Whenever a node pulls from a source, the request informs the source of the last log entry applied. The source treats this as an acknowledgement and deletes the log entries up to and including the latest log entry the node applied. The source's log therefore keeps only the entries that the node has not yet confirmed.
+Whenever a node pulls from a source, the request informs the source of the last log entry applied. The source treats this as an acknowledgement and deletes the log entries up to and including the latest log entry the node applied.
 
-\begin{figure}[t]
-\centering
-\includegraphics[width=\columnwidth]{figures/catchup_recovery.png}
-\caption{Catchup Recovery Algorithm}
-\Description{The algorithm used by nodes to recover and maintain consistency after a crash.}
-\label{fig:catchup_recovery}
-\end{figure}
-
-\subsubsection{Facilities Summary}
-\label{subsubsec:recovery_facilities}
+A diagram for this whole procedure is shown in Figure~\ref{fig:catchup_recovery}.
 
 Table~\ref{tab:recovery_facilities} summarizes the facilities built to support recovery, and where each one is implemented.
-
-\begin{table*}[t]
-    \centering
-    \small
-    \caption{Facilities built to support recovery}
-    \Description{Recovery facilities, what each one does, and the file and function that implement it.}
-    \label{tab:recovery_facilities}
-    \begin{tabular}{>{\raggedright\arraybackslash}p{0.14\textwidth} >{\raggedright\arraybackslash}p{0.44\textwidth} >{\raggedright\arraybackslash}p{0.33\textwidth}}
-        \toprule
-        \textbf{Facility} & \textbf{Purpose} & \textbf{Where} \\
-        \midrule
-        Restart Procedure &
-        Restarts the node following the correct procedure: finishing unfinished transactions in the coordinator log $\rightarrow$ fixing any in-doubt transactions $\rightarrow$ catching up $\rightarrow$ reporting healthy. &
-        \texttt{internal/\allowbreak server/\allowbreak startup.go} : \texttt{Server.Run} \\
-        \addlinespace
-        Status Check &
-        Allows participants to ask the coordinator for the decision. &
-        \texttt{internal/\allowbreak ddbms/\allowbreak recovery/\allowbreak status.go} : \texttt{HandleStatus} \newline
-        \texttt{internal/\allowbreak ddbms/\allowbreak recovery/\allowbreak indoubt.go} : \texttt{askStatus} \\
-        \addlinespace
-        Coordinator Log &
-        Records each transaction where the node was the coordinator, with its \texttt{gid}, participants, and state. &
-        \texttt{db/\allowbreak schema.sql} : \texttt{twopc\_log} \newline
-        \texttt{internal/\allowbreak ddbms/\allowbreak twopc/\allowbreak coordinator.go} : \texttt{logStarted}, \texttt{SetState} \\
-        \addlinespace
-        In-doubt Resolution &
-        Resolves prepared transactions by asking the transaction's coordinator for the final decision, and retries every 5\,s if it is unreachable. &
-        \texttt{internal/\allowbreak ddbms/\allowbreak recovery/\allowbreak indoubt.go} : \texttt{ResolveInDoubt} to get the decision, \texttt{RetryInDoubt} to retry getting coordinator answers \\
-        \addlinespace
-        Coordinator Recovery &
-        Finishes every log entry that is not \texttt{done}, using the logged participants. &
-        \texttt{internal/\allowbreak ddbms/\allowbreak recovery/\allowbreak coordinator.go} : \texttt{LoadPending} to get the pending transactions, \texttt{RecoverCoordinator} to finish them \\
-        \addlinespace
-        Replication Log &
-        Stores the row images that a down node missed, in the same local transaction as the data change. &
-        \texttt{db/\allowbreak schema.sql} : \texttt{replication\_log} \newline
-        \texttt{internal/\allowbreak ddbms/\allowbreak replication/\allowbreak log.go} : \texttt{LogForDown} \\
-        \addlinespace
-        Replication Position &
-        Stores the sequence number of the last entry the node received from its source, which lets the node tell which transactions it still needs to apply during catch-up. &
-        \texttt{db/\allowbreak schema.sql} : \texttt{replication\_position} \newline
-        \texttt{internal/\allowbreak ddbms/\allowbreak replication/\allowbreak puller.go} : \texttt{ApplyEntry}, where the position is updated \\
-        \addlinespace
-        Puller &
-        Fetches the missing entries in pages, applies them, and keeps pulling periodically afterwards. &
-        \texttt{internal/\allowbreak ddbms/\allowbreak replication/\allowbreak puller.go} : \texttt{CatchUp}, \texttt{PullFrom}, \texttt{Puller.Run} \\
-        \bottomrule
-    \end{tabular}
-\end{table*}
 
 \subsection{Methodology}
 \label{subsec:recovery_method}
@@ -129,7 +55,7 @@ Table~\ref{tab:recovery_facilities} summarizes the facilities built to support r
 \subsubsection{Experiment Setup}
 \label{subsubsec:recovery_setup}
 
-The experiments for the recovery are run on a disposable PostgreSQL server that simulates the necessary conditions of the system for each test. The following failures are simulated:
+The experiments for the recovery are run in the same manner as the ones in (Section~\ref{subsubsec:concurrency_test_cases}). The following failures are simulated:
 \begin{itemize}
     \item \textbf{Node crash.} Runs \texttt{docker kill} on a node's web app, and optionally on its database as well. Prepared transactions, \texttt{twopc\_log}, and \texttt{replication\_log} stay in the database.
     \item \textbf{Node recovery.} Restarts the node and waits for a \texttt{200} health check. This runs the restart procedure described in Section~\ref{subsec:recovery_strategy}.
@@ -137,14 +63,9 @@ The experiments for the recovery are run on a disposable PostgreSQL server that 
     \item \textbf{Crashing during 2PC.} A hold can be implemented using \texttt{hold\_ms} between Phase 1 of 2PC (preparing the transactions) and the coordinator's decision. This hold gives enough time to force a crash on the relevant node and thus interrupt the 2PC transaction.
 \end{itemize}
 
-A test script run on the Docker host is used to simulate the failures. Each case inserts its own rows during setup, so cases do not interfere with each other. Each case ends by recovering every node and releasing all the locks taken. A background client runs at the same time, and keeps writing to other rows on every available node. This ensures that the failures happen while concurrent transactions are executing.
-
-\subsubsection{Test Cases}
-\label{subsubsec:recovery_test_cases}
+Each case ends by recovering every node and releasing all the locks taken. A background client runs at the same time, and keeps writing to other rows on every available node. This ensures that the failures happen while concurrent transactions are executing.
 
 Table~\ref{tab:test_cases} details relevant test cases, where $r_A$ is a row in $A$'s fragment, while $r_B$ is a row in $B$'s fragment.
-
-
 
 \subsubsection{Validation and Results}
 \label{subsubsec:recovery_validation}
@@ -157,77 +78,7 @@ At the end of each test case, a consistency check is run against each node's dat
 \end{itemize}
 These criteria guarantee that every copy applies the same writes, that no transaction was left in doubt, and that every missed change was delivered and acknowledged.
 
-Table~\ref{tab:test_cases} shows the result of each test case, and all the test cases listed pass.
-
-\begin{table*}[t]
-    \centering
-    \footnotesize
-    \caption{Test cases}
-    \Description{Test cases for reads, writes, node failures and recovery, with the steps, expected result and observed result of each.}
-    \label{tab:test_cases}
-    \begin{tabular}{>{\raggedright\arraybackslash}p{0.05\textwidth} >{\raggedright\arraybackslash}p{0.28\textwidth} >{\raggedright\arraybackslash}p{0.32\textwidth} >{\raggedright\arraybackslash}p{0.24\textwidth}}
-        \toprule
-        \textbf{ID} & \textbf{Steps} & \textbf{Expected result} & \textbf{Observed result} \\
-        \midrule
-        R1 &
-        Read $r_A$ at $A$, $B$ and $C$ at the same time. &
-        All three return the same value, and none waits. &
-        \texttt{TestCase1ConcurrentReadsSameRow} passed (24 concurrent readers). \\
-        \addlinespace
-        R2 &
-        Update $r_A$ at $A$ with \texttt{hold\_ms=3000}. During the hold, read $r_A$ at $B$ and $C$. &
-        Reads during the hold return the old value without waiting. Reads after it return the new value. &
-        \texttt{TestPrepared\allowbreak Rows\allowbreak Block\allowbreak Writers\allowbreak NotReaders} passed.\\
-        \addlinespace
-        R3 &
-        Update $r_A$ at $A$ and at $B$ at the same time, each with \texttt{hold\_ms=3000}. &
-        The second write waits for the first and then commits, about 3\,s later, or it reports an abort from the lock timeout. $C$ and $A$ both hold the value of the last write that committed. &
-        \texttt{TestCoordinateWrites} passed.\\
-        \addlinespace
-        F1a &
-        Crash $C$. Insert a row and update $r_A$ at $A$. &
-        Both writes commit with $D = C$. $A$'s \texttt{replication\_log} holds entries for $C$. &
-        Write-with-$C$-down and logging tests passed. \\
-        \addlinespace
-        F1b &
-        Lock $r_A$ in $C$'s database. Update $r_A$ at $A$. &
-        The write aborts on lock timeout. $r_A$ is unchanged on $A$ and $C$. &
-        Lock-timeout tests passed. \\
-        \addlinespace
-        F2 &
-        After F1a, recover $C$. &
-        $C$ returns \texttt{503} until it has caught up, then \texttt{200}. $C$ holds F1a's writes, and $A$'s entries for $C$ are deleted. &
-        Catch-up, readiness and log-trimming tests passed. \\
-        \addlinespace
-        F3a &
-        Crash $B$. Insert a row and update $r_B$ at $C$. &
-        Both writes commit with $D = B$. $C$'s \texttt{replication\_log} holds entries for $B$. &
-        Write-with-$B$-down and logging tests passed. \\
-        \addlinespace
-        F3b &
-        Lock $r_B$ in $B$'s database. Update $r_B$ at $C$. &
-        The write aborts on lock timeout. $r_B$ is unchanged on $B$ and $C$. &
-        Lock-timeout tests passed. \\
-        \addlinespace
-        F4 &
-        After F3a, recover $B$. &
-        $B$ catches up from $C$, then reports healthy. $B$ holds F3a's writes. &
-        Catch-up and readiness tests passed. \\
-        \addlinespace
-        X1 &
-        Update $r_A$ at $B$ with \texttt{hold\_ms=3000}. Crash $A$ during the hold. Recover $A$. &
-        The write is reported as committed. On recovery, $A$ asks $B$ for the decision and commits. &
-        In-doubt commit recovery tests passed. \\
-        \addlinespace
-        X2 &
-        Update $r_A$ at $B$ with \texttt{hold\_ms=3000}. Crash $B$ during the hold. While $B$ is down, update $r_A$ at $C$. Recover $B$. &
-        The second update aborts on lock timeout, because $r_A$ is locked by a prepared transaction. After $B$ recovers, it aborts the first update, and all copies keep the old value. &
-        Abort-on-recovery tests passed. \\
-        \bottomrule
-    \end{tabular}
-\end{table*}
-
 \subsection{Discussion}
 \label{subsec:recovery_discussion}
 
-All test cases for failure recovery pass, and so the results confirm that the recovery strategy implemented works well and maintains the consistency of the database even after a crash. This was possible as the nodes managed to save all information needed through logs and preparing transactions before commits. These methods helped nodes have the ability to catch up and successfully close all unfinished transactions once they have recovered.
+All test cases for failure recovery pass, and so the results confirm that the recovery strategy implemented works well and maintains the consistency of the database even after a crash. This was possible as the nodes managed to save all information needed through logs and preparing transactions before commits. 

@@ -1,2 +1,147 @@
 \section{Appendix}
-\subsection{Subsection name here}
+
+\subsection{Testcases}
+\begin{table*}[t]
+    \centering
+    \footnotesize
+    \caption{Test cases}
+    \Description{Test cases for reads, writes, node failures and recovery, with the steps, expected result and observed result of each.}
+    \label{tab:test_cases}
+    \begin{tabular}{>{\raggedright\arraybackslash}p{0.05\textwidth} >{\raggedright\arraybackslash}p{0.28\textwidth} >{\raggedright\arraybackslash}p{0.32\textwidth} >{\raggedright\arraybackslash}p{0.24\textwidth}}
+        \toprule
+        \textbf{ID} & \textbf{Steps} & \textbf{Expected result} & \textbf{Observed result} \\
+        \midrule
+        R1 &
+        Read $r_A$ at $A$, $B$ and $C$ at the same time. &
+        All three return the same value, and none waits. &
+        \texttt{TestCase1ConcurrentReadsSameRow} passed (24 concurrent readers). \\
+        \addlinespace
+        R2 &
+        Update $r_A$ at $A$ with \texttt{hold\_ms=3000}. During the hold, read $r_A$ at $B$ and $C$. &
+        Reads during the hold return the old value without waiting. Reads after it return the new value. &
+        \texttt{TestPrepared\allowbreak Rows\allowbreak Block\allowbreak Writers\allowbreak NotReaders} passed.\\
+        \addlinespace
+        R3 &
+        Update $r_A$ at $A$ and at $B$ at the same time, each with \texttt{hold\_ms=3000}. &
+        The second write waits for the first and then commits, about 3\,s later, or it reports an abort from the lock timeout. $C$ and $A$ both hold the value of the last write that committed. &
+        \texttt{TestCoordinateWrites} passed.\\
+        \addlinespace
+        F1a &
+        Crash $C$. Insert a row and update $r_A$ at $A$. &
+        Both writes commit with $D = C$. $A$'s \texttt{replication\_log} holds entries for $C$. &
+        Write-with-$C$-down and logging tests passed. \\
+        \addlinespace
+        F1b &
+        Lock $r_A$ in $C$'s database. Update $r_A$ at $A$. &
+        The write aborts on lock timeout. $r_A$ is unchanged on $A$ and $C$. &
+        Lock-timeout tests passed. \\
+        \addlinespace
+        F2 &
+        After F1a, recover $C$. &
+        $C$ returns \texttt{503} until it has caught up, then \texttt{200}. $C$ holds F1a's writes, and $A$'s entries for $C$ are deleted. &
+        Catch-up, readiness and log-trimming tests passed. \\
+        \addlinespace
+        F3a &
+        Crash $B$. Insert a row and update $r_B$ at $C$. &
+        Both writes commit with $D = B$. $C$'s \texttt{replication\_log} holds entries for $B$. &
+        Write-with-$B$-down and logging tests passed. \\
+        \addlinespace
+        F3b &
+        Lock $r_B$ in $B$'s database. Update $r_B$ at $C$. &
+        The write aborts on lock timeout. $r_B$ is unchanged on $B$ and $C$. &
+        Lock-timeout tests passed. \\
+        \addlinespace
+        F4 &
+        After F3a, recover $B$. &
+        $B$ catches up from $C$, then reports healthy. $B$ holds F3a's writes. &
+        Catch-up and readiness tests passed. \\
+        \addlinespace
+        X1 &
+        Update $r_A$ at $B$ with \texttt{hold\_ms=3000}. Crash $A$ during the hold. Recover $A$. &
+        The write is reported as committed. On recovery, $A$ asks $B$ for the decision and commits. &
+        In-doubt commit recovery tests passed. \\
+        \addlinespace
+        X2 &
+        Update $r_A$ at $B$ with \texttt{hold\_ms=3000}. Crash $B$ during the hold. While $B$ is down, update $r_A$ at $C$. Recover $B$. &
+        The second update aborts on lock timeout, because $r_A$ is locked by a prepared transaction. After $B$ recovers, it aborts the first update, and all copies keep the old value. &
+        Abort-on-recovery tests passed. \\
+        \bottomrule
+    \end{tabular}
+\end{table*}
+
+
+
+\subsection{Recovery Algorithm Diagrams and Facilities}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/2pc_coordinator_recovery.png}
+\caption{Coordinator Recovery Algorithm}
+\Description{The algorithm used by the coordinator if it crashes mid-transaction.}
+\label{fig:coordinator_recovery}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/2pc_participant_recovery.png}
+\caption{Participant Recovery Algorithm}
+\Description{The algorithm used by the participant if it crashes mid-transaction.}
+\label{fig:participant_recovery}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/catchup_recovery.png}
+\caption{Catchup Recovery Algorithm}
+\Description{The algorithm used by nodes to recover and maintain consistency after a crash.}
+\label{fig:catchup_recovery}
+\end{figure}
+
+\begin{table*}[t]
+    \centering
+    \small
+    \caption{Facilities built to support recovery}
+    \Description{Recovery facilities, what each one does, and the file and function that implement it.}
+    \label{tab:recovery_facilities}
+    \begin{tabular}{>{\raggedright\arraybackslash}p{0.14\textwidth} >{\raggedright\arraybackslash}p{0.44\textwidth} >{\raggedright\arraybackslash}p{0.33\textwidth}}
+        \toprule
+        \textbf{Facility} & \textbf{Purpose} & \textbf{Where} \\
+        \midrule
+        Restart Procedure &
+        Restarts the node following the correct procedure: finishing unfinished transactions in the coordinator log $\rightarrow$ fixing any in-doubt transactions $\rightarrow$ catching up $\rightarrow$ reporting healthy. &
+        \texttt{internal/\allowbreak server/\allowbreak startup.go} : \texttt{Server.Run} \\
+        \addlinespace
+        Status Check &
+        Allows participants to ask the coordinator for the decision. &
+        \texttt{internal/\allowbreak ddbms/\allowbreak recovery/\allowbreak status.go} : \texttt{HandleStatus} \newline
+        \texttt{internal/\allowbreak ddbms/\allowbreak recovery/\allowbreak indoubt.go} : \texttt{askStatus} \\
+        \addlinespace
+        Coordinator Log &
+        Records each transaction where the node was the coordinator, with its \texttt{gid}, participants, and state. &
+        \texttt{db/\allowbreak schema.sql} : \texttt{twopc\_log} \newline
+        \texttt{internal/\allowbreak ddbms/\allowbreak twopc/\allowbreak coordinator.go} : \texttt{logStarted}, \texttt{SetState} \\
+        \addlinespace
+        In-doubt Resolution &
+        Resolves prepared transactions by asking the transaction's coordinator for the final decision, and retries every 5\,s if it is unreachable. &
+        \texttt{internal/\allowbreak ddbms/\allowbreak recovery/\allowbreak indoubt.go} : \texttt{ResolveInDoubt} to get the decision, \texttt{RetryInDoubt} to retry getting coordinator answers \\
+        \addlinespace
+        Coordinator Recovery &
+        Finishes every log entry that is not \texttt{done}, using the logged participants. &
+        \texttt{internal/\allowbreak ddbms/\allowbreak recovery/\allowbreak coordinator.go} : \texttt{LoadPending} to get the pending transactions, \texttt{RecoverCoordinator} to finish them \\
+        \addlinespace
+        Replication Log &
+        Stores the row images that a down node missed, in the same local transaction as the data change. &
+        \texttt{db/\allowbreak schema.sql} : \texttt{replication\_log} \newline
+        \texttt{internal/\allowbreak ddbms/\allowbreak replication/\allowbreak log.go} : \texttt{LogForDown} \\
+        \addlinespace
+        Replication Position &
+        Stores the sequence number of the last entry the node received from its source, which lets the node tell which transactions it still needs to apply during catch-up. &
+        \texttt{db/\allowbreak schema.sql} : \texttt{replication\_position} \newline
+        \texttt{internal/\allowbreak ddbms/\allowbreak replication/\allowbreak puller.go} : \texttt{ApplyEntry}, where the position is updated \\
+        \addlinespace
+        Puller &
+        Fetches the missing entries in pages, applies them, and keeps pulling periodically afterwards. &
+        \texttt{internal/\allowbreak ddbms/\allowbreak replication/\allowbreak puller.go} : \texttt{CatchUp}, \texttt{PullFrom}, \texttt{Puller.Run} \\
+        \bottomrule
+    \end{tabular}
+\end{table*}
