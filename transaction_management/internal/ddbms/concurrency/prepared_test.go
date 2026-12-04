@@ -297,9 +297,9 @@ func TestConcurrentRetries(t *testing.T) {
 		})
 	}
 }
-
 // A prepared transaction keeps its row locks: other writers give up after
 // LockTimeout, while readers carry on and see the last committed version.
+// Once it commits, its changes appear and the locks are gone.
 func TestPreparedRowsBlockWritersNotReaders(t *testing.T) {
 	sut, obs := newPools(t)
 	ctx := testCtx(t)
@@ -338,7 +338,37 @@ func TestPreparedRowsBlockWritersNotReaders(t *testing.T) {
 	checkRow(t, obs, 1, 10) // readers are not queued behind waiting writers
 	wg.Wait()
 
+	// Before the commit: still prepared, still invisible, no connection leaked.
 	checkPrepared(t, ctx, obs, gid, true)
+	checkRow(t, obs, 1, 10)
+	checkRow(t, obs, 2, 10)
+	checkRow(t, obs, 3, 0)
+	checkReleased(t, sut)
+
+	// After the commit: the prepared changes become visible and the gid is gone.
+	if err := CommitPrepared(ctx, sut, gid); err != nil {
+		t.Fatalf("CommitPrepared: %v", err)
+	}
+	checkPrepared(t, ctx, obs, gid, false)
+	checkRow(t, obs, 1, 11) // update is visible
+	checkRow(t, obs, 2, 0)  // delete is visible
+	checkRow(t, obs, 3, 33) // insert is visible
+
+	// The row locks are released: writers that timed out before now go through.
+	for name, op := range map[string]fragmentation.Op{
+		"update of a committed row": updateOp(1, 12),
+		"insert of a free id":       insertOp(2, 22), // id 2 was deleted
+	} {
+		tx := begin(t, ctx, sut)
+		fast, cancel := context.WithTimeout(ctx, 2*time.Second) // well under LockTimeout
+		if _, err := tx.Apply(fast, op); err != nil {
+			t.Errorf("%s after the commit: err = %v, want success", name, err)
+		}
+		cancel()
+		tx.Rollback() // leave the committed data as it is
+	}
+	checkRow(t, obs, 1, 11)
+	checkRow(t, obs, 2, 0)
 	checkReleased(t, sut)
 }
 
