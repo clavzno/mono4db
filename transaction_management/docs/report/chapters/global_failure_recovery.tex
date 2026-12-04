@@ -175,14 +175,14 @@ Table~\ref{tab:test_cases} shows the result of each test case, and all the test 
         \texttt{TestCase1ConcurrentReadsSameRow} passed (24 concurrent readers). \\
         \addlinespace
         R2 &
-        Update $r_A$ at $A$ with \texttt{hold\_ms=3000}. During the hold, read $r_A$ at $B$ and $C$.. &
+        Update $r_A$ at $A$ with \texttt{hold\_ms=3000}. During the hold, read $r_A$ at $B$ and $C$. &
         Reads during the hold return the old value without waiting. Reads after it return the new value. &
-        \texttt{TestPreparedRowsBlockWritersNotReaders} passed.\\
+        \texttt{TestPrepared\allowbreak Rows\allowbreak Block\allowbreak Writers\allowbreak NotReaders} passed.\\
         \addlinespace
         R3 &
         Update $r_A$ at $A$ and at $B$ at the same time, each with \texttt{hold\_ms=3000}. &
         The second write waits for the first and then commits, about 3\,s later, or it reports an abort from the lock timeout. $C$ and $A$ both hold the value of the last write that committed. &
-        \texttt{TestCoordinateWrites passed.\\
+        \texttt{TestCoordinateWrites} passed.\\
         \addlinespace
         F1a &
         Crash $C$. Insert a row and update $r_A$ at $A$. &
